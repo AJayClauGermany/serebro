@@ -8,6 +8,7 @@ export const load = ({ params }) =>
 		'page.environment.edit',
 		Effect.gen(function* () {
 			const store = yield* Store;
-			return { ...formData(), environment: yield* store.toView(yield* store.getEnvironment(params.id)) };
+			const env = yield* store.getEnvironment(params.id);
+			return { ...formData(env), environment: yield* store.toView(env) };
 		})
 	);

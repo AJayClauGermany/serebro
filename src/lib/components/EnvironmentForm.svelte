@@ -3,15 +3,22 @@
 	import { goto } from '$app/navigation';
 	import type {
 		AccessReport,
+		ApprovalMode,
 		CredentialMode,
 		EnvironmentView,
 		HarnessId,
 		HarnessInfo,
+		ImportedRules,
+		NetworkMode,
 		SandboxBackendInfo,
-		SandboxChoice
+		SandboxChoice,
+		SandboxFit
 	} from '#lib/types.ts';
+	import { APPROVAL } from '#lib/client.ts';
 	import AccessPanel from './AccessPanel.svelte';
+	import ImportRules from './ImportRules.svelte';
 	import ListEditor from './ListEditor.svelte';
+	import SandboxPicker from './SandboxPicker.svelte';
 	import Section from './Section.svelte';
 
 	let {
@@ -23,7 +30,7 @@
 		harnesses: HarnessInfo[];
 		sandboxes: SandboxBackendInfo[];
 		existing?: EnvironmentView | null;
-		defaults: { denyRead: string[]; packageDomains: string[] };
+		defaults: { denyRead: string[]; denyWrite: string[]; packageDomains: string[] };
 	} = $props();
 
 	interface CredRow {
@@ -46,10 +53,8 @@
 	let readWrite = $state<string[]>(init?.filesystem.readWrite ?? []);
 	let denyRead = $state<string[]>(init?.filesystem.denyRead ?? [...seedDefaults.denyRead]);
 	let allowRead = $state<string[]>(init?.filesystem.allowRead ?? []);
-	// nono cannot protect a file inside the writable workspace, so a new environment that would
-	// run on it does not start with rules that block it. (Adding one still blocks, by design.)
-	const seedNono = untrack(() => sandboxes.find((b) => b.preferred)?.id === 'nono');
-	let denyWrite = $state<string[]>(init?.filesystem.denyWrite ?? (seedNono ? [] : ['.env', '.env.local']));
+	let denyWrite = $state<string[]>(init?.filesystem.denyWrite ?? [...seedDefaults.denyWrite]);
+	let networkMode = $state<NetworkMode>(init?.network.mode ?? 'limited');
 	let allowedDomains = $state<string[]>(init?.network.allowedDomains ?? []);
 	let deniedDomains = $state<string[]>(init?.network.deniedDomains ?? []);
 	let packageManagers = $state(init?.network.packageManagers ?? false);
@@ -58,17 +63,20 @@
 	let sandbox = $state<SandboxChoice>(init?.sandbox ?? 'auto');
 	// The sandbox that will actually run: the chosen one, or the one "auto" picks on this machine.
 	const backend = $derived(sandboxes.find((b) => (sandbox === 'auto' ? b.preferred : b.id === sandbox)) ?? sandboxes[0]);
-	const usesNono = $derived(backend.id === 'nono');
-	// The pre-filled "never writable" rules cannot be enforced by nono and would block the
-	// environment. Follow the sandbox while the list is still the untouched default; a list
-	// the user has edited is theirs and is left alone (it blocks, and says why).
-	const SEED_DENY_WRITE = ['.env', '.env.local'];
+	let sandboxOptions = $state<Record<string, string>>({ ...init?.sandboxOptions });
+	let approval = $state<ApprovalMode>(init?.approval ?? 'auto');
+	// Some sandboxes cannot protect a file inside a writable folder, and the pre-filled "never
+	// writable" rules would block the environment there. Follow the sandbox while the list is
+	// still the untouched default; a list the user has edited is theirs and is left alone (it
+	// blocks, and says why).
+	const canProtect = $derived(backend.capabilities.protect.support !== 'no');
 	const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+	let editedDenyWrite = false;
 	$effect(() => {
-		if (init) return;
-		const current = untrack(() => denyWrite);
-		if (usesNono && sameList(current, SEED_DENY_WRITE)) denyWrite = [];
-		else if (!usesNono && current.length === 0) denyWrite = [...SEED_DENY_WRITE];
+		if (init || editedDenyWrite) return;
+		const now = untrack(() => denyWrite);
+		if (now.length && !sameList(now, seedDefaults.denyWrite)) editedDenyWrite = true;
+		else denyWrite = canProtect ? [...seedDefaults.denyWrite] : [];
 	});
 	let policyMode = $state(init?.policyFile.mode ?? 'auto');
 	let policyPath = $state(init?.policyFile.path ?? '');
@@ -81,10 +89,13 @@
 	let saving = $state(false);
 	let error = $state('');
 	let report = $state<AccessReport | null>(null);
-	let openSection = $state<Record<string, boolean>>({ policy: false, files: !init, network: false, creds: !init });
+	let fit = $state<SandboxFit[]>([]);
+	let openSection = $state<Record<string, boolean>>({ sandbox: !init, import: false, policy: false, files: false, network: false, creds: !init });
 	const fileInUse = $derived(report && report.policy.source !== 'form' ? report.policy : null);
 
-	const current = $derived(harnesses.find((h) => h.id === harness)!);
+	const current = $derived(harnesses.find((h) => h.id === harness) ?? harnesses[0]);
+	/** Installed ones first. A container has its own copy, so the others can still be picked. */
+	const agents = $derived([...harnesses].sort((a, b) => +b.installed - +a.installed));
 
 	function pickHarness(id: HarnessId) {
 		const prev = current;
@@ -102,6 +113,31 @@
 		}
 	}
 
+	function fillFrom(id: string, rules: ImportedRules) {
+		if (rules.workspace && !workspace) workspace = rules.workspace;
+		readWrite = rules.filesystem.readWrite.filter((p) => p !== workspace);
+		denyRead = rules.filesystem.denyRead;
+		allowRead = rules.filesystem.allowRead;
+		denyWrite = rules.filesystem.denyWrite;
+		editedDenyWrite = true;
+		networkMode = rules.network.mode;
+		allowedDomains = rules.network.allowedDomains;
+		deniedDomains = rules.network.deniedDomains;
+		allowLocalBinding = rules.network.allowLocalBinding;
+		// The file says exactly what is allowed. Do not add to it.
+		harnessDefaults = false;
+		packageManagers = false;
+		for (const c of rules.credentials) {
+			const row = credentials.find((x) => x.name === c.name);
+			if (row) Object.assign(row, { mode: c.mode, injectHosts: c.injectHosts });
+			else credentials.push({ ...c, value: '', hasValue: false, hint: '' });
+		}
+		sandbox = id;
+		sandboxOptions = { ...rules.options };
+		policyMode = 'off';
+		Object.assign(openSection, { files: true, network: true });
+	}
+
 	function payload() {
 		return {
 			id: existing?.id,
@@ -110,10 +146,12 @@
 			harness,
 			model,
 			sandbox,
+			sandboxOptions,
+			approval,
 			filesystem: { readWrite, denyRead, allowRead, denyWrite },
-			network: { allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding },
-			// Policy files are sandbox-runtime files. nono refuses to run unless they are off.
-			policyFile: { mode: usesNono ? 'off' : policyMode, path: policyPath, addAgentNeeds },
+			network: { mode: networkMode, allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding },
+			// Policy files are sandbox-runtime files. Other sandboxes refuse to run unless they are off.
+			policyFile: { mode: backend.policyFiles ? policyMode : 'off', path: policyPath, addAgentNeeds },
 			credentials: credentials.map((c) => ({
 				name: c.name,
 				mode: c.mode,
@@ -128,7 +166,7 @@
 		const body = JSON.stringify(payload());
 		const t = setTimeout(async () => {
 			const res = await fetch('/api/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-			if (res.ok) report = await res.json();
+			if (res.ok) ({ report, fit } = await res.json());
 		}, 250);
 		return () => clearTimeout(t);
 	});
@@ -172,7 +210,16 @@
 		allowedDomains.length + (harnessDefaults ? current.domains.length : 0) + (packageManagers ? defaults.packageDomains.length : 0)
 	);
 	const netSummary = $derived(
-		fileInUse ? `From ${fileInUse.source} policy file` : `Limited · ${netCount} domain${netCount === 1 ? '' : 's'} · package managers ${packageManagers ? 'on' : 'off'}`
+		fileInUse
+			? `From ${fileInUse.source} policy file`
+			: networkMode === 'none'
+				? 'Off'
+				: networkMode === 'open'
+					? `Any website${deniedDomains.length ? ` except ${deniedDomains.length}` : ''}`
+					: `Limited · ${netCount} domain${netCount === 1 ? '' : 's'} · package managers ${packageManagers ? 'on' : 'off'}`
+	);
+	const sandboxSummary = $derived(
+		`${sandbox === 'auto' ? 'Automatic: ' : ''}${backend.label}${report ? (report.blocked ? ' · cannot start like this' : ' · can enforce these rules') : ''}`
 	);
 	const credSummary = $derived(
 		credentials.filter((c) => c.name).length === 0
@@ -202,7 +249,7 @@
 		<fieldset class="field agents">
 			<legend>Coding agent</legend>
 			<div class="agent-grid">
-				{#each harnesses as h (h.id)}
+				{#each agents as h (h.id)}
 					<button
 						type="button"
 						class="agent"
@@ -234,36 +281,26 @@
 		</label>
 
 		<label class="field">
-			Sandbox
-			<span class="hint">
-				What enforces the rules below. Automatic prefers sandbox-runtime and uses nono when sandbox-runtime cannot run on
-				this machine.
-			</span>
-			<select bind:value={sandbox}>
-				<option value="auto">Automatic (now: {sandboxes.find((b) => b.preferred)?.label})</option>
-				{#each sandboxes as b (b.id)}
-					<option value={b.id}>{b.label}{b.available ? '' : ' · not installed'}</option>
+			From a terminal, the agent should
+			<span class="hint">Chats in the browser always use "never ask".</span>
+			<select bind:value={approval}>
+				{#each Object.entries(APPROVAL) as [id, label]}
+					<option value={id}>{label}{current.approvals.includes(id as ApprovalMode) ? '' : ` (${current.label} has no such mode)`}</option>
 				{/each}
 			</select>
 		</label>
-		{#if !backend.available}
-			<div class="notice small">
-				{backend.label} cannot run on this machine yet:
-				{#each backend.checks.filter((c) => !c.ok) as c}
-					<div><strong>{c.name}</strong>: {c.detail}. Fix: <code>{c.fix}</code></div>
-				{/each}
-			</div>
-		{/if}
-		{#if usesNono}
-			<div class="notice small">
-				With nono the agent can read only system folders and the paths you grant, not your whole machine. nono cannot
-				hide or protect a path inside a folder the agent may use (on Linux), mask credentials, or read policy files. An
-				environment with a rule nono cannot enforce will not start. Unlike sandbox-runtime, nono does not hide other
-				running programs from the agent or stop permission changes (chmod) on your files.
-			</div>
+
+		<Section title="Sandbox" summary={sandboxSummary} bind:open={openSection.sandbox}>
+			<SandboxPicker bind:value={sandbox} bind:options={sandboxOptions} {sandboxes} {fit} />
+		</Section>
+
+		{#if !existing}
+			<Section title="Import rules" summary="From a config file you already have" bind:open={openSection.import}>
+				<ImportRules {sandboxes} onimport={fillFrom} />
+			</Section>
 		{/if}
 
-		{#if !usesNono}
+		{#if backend.policyFiles}
 		<Section title="Policy file" summary={policySummary} bind:open={openSection.policy}>
 			<div class="small muted">
 				Already have a sandbox-runtime config? Serebro can use it instead of the Files and Network settings below.
@@ -305,63 +342,82 @@
 
 		<Section title="Files" summary={fsSummary} bind:open={openSection.files}>
 			<div class="small muted">
-				{#if usesNono}
-					Reads are limited to system folders and the paths granted here. Writes are blocked everywhere except writable paths.
+				{#if backend.kind === 'process'}
+					{backend.id === 'srt' ? 'Reads are allowed everywhere except hidden paths.' : 'Reads are limited to system folders and the paths granted here.'}
+					Writes are blocked everywhere except writable paths.
 				{:else}
-					Reads are allowed everywhere except hidden paths. Writes are blocked everywhere except writable paths.
+					Only the workspace and the paths granted here are in the sandbox. Nothing else on this machine is.
 				{/if}
 				Use absolute paths or <code>~/…</code>.
 			</div>
 			<div class="field-block">
 				<h3>Extra writable folders</h3>
-				<p class="small muted">The workspace and the agent's own config folder are always writable.</p>
+				<p class="small muted">The workspace is always writable{backend.capabilities.home.support === 'no' ? '' : ", and so is the agent's own config folder"}.</p>
 				<ListEditor bind:items={readWrite} placeholder="~/code/shared-lib" />
 			</div>
 			<div class="field-block">
 				<h3>Hidden (cannot read)</h3>
+				{#if backend.capabilities.hide.support === 'no'}<p class="small muted">{backend.label} cannot hide something inside a folder it shares.</p>{/if}
 				<p class="small muted">Pre-filled with folders that usually hold keys and logins.</p>
 				<ListEditor bind:items={denyRead} placeholder="~/Documents" addLabel="Hide" />
 			</div>
 			<div class="field-block">
-				<h3>Re-allow reading inside a hidden folder</h3>
+				<h3>{backend.id === 'srt' ? 'Re-allow reading inside a hidden folder' : 'Extra readable folders'}</h3>
 				<ListEditor bind:items={allowRead} placeholder="~/Documents/specs" />
 			</div>
 			<div class="field-block">
 				<h3>Never writable</h3>
+				{#if !canProtect}<p class="small muted">{backend.label} cannot do this inside a writable folder.</p>{/if}
 				<p class="small muted">Blocks writes even inside writable folders. Relative paths are inside the workspace.</p>
 				<ListEditor bind:items={denyWrite} placeholder=".env" addLabel="Protect" />
 			</div>
 		</Section>
 
 		<Section title="Network access" summary={netSummary} bind:open={openSection.network}>
-			<div class="small muted">Everything not listed is blocked. Wildcards like <code>*.example.com</code> work.</div>
-			<label class="check">
-				<input type="checkbox" bind:checked={harnessDefaults} />
-				<span>Allow {current.label}'s model API <code>{current.domains.join(', ')}</code></span>
-			</label>
-			<label class="check">
-				<input type="checkbox" bind:checked={packageManagers} />
-				<span>Allow package managers (npm, PyPI, crates.io, Go, GitHub)</span>
-			</label>
-			<label class="check">
-				<input type="checkbox" bind:checked={allowLocalBinding} />
-				<span>Allow local ports (for dev servers)</span>
-			</label>
-			<div class="field-block">
-				<h3>Allowed domains</h3>
-				<ListEditor bind:items={allowedDomains} placeholder="api.example.com" />
-			</div>
-			<div class="field-block">
-				<h3>Always blocked</h3>
-				<ListEditor bind:items={deniedDomains} placeholder="tracker.example.com" addLabel="Block" />
-			</div>
+			{#each [['limited', 'Only these websites', 'Everything not listed below is blocked.'], ['open', 'Any website', 'No limit, except websites you block below.'], ['none', 'Off', 'No network at all. The agent cannot reach its model unless the model runs inside the sandbox.']] as [id, label, help]}
+				<label class="check">
+					<input type="radio" name="network" bind:group={networkMode} value={id} />
+					<span><strong>{label}</strong>: {help}</span>
+				</label>
+			{/each}
+			{#if networkMode === 'limited' && backend.capabilities.domains.support === 'no'}
+				<div class="notice small">{backend.label} cannot limit websites, so it will not start with this setting.</div>
+			{/if}
+			{#if networkMode === 'limited'}
+				<label class="check">
+					<input type="checkbox" bind:checked={harnessDefaults} />
+					<span>Allow {current.label}'s model API <code>{current.domains.join(', ')}</code></span>
+				</label>
+				<label class="check">
+					<input type="checkbox" bind:checked={packageManagers} />
+					<span>Allow package managers (npm, PyPI, crates.io, Go, GitHub)</span>
+				</label>
+				<div class="field-block">
+					<h3>Allowed domains</h3>
+					<p class="small muted">Wildcards like <code>*.example.com</code> work.</p>
+					<ListEditor bind:items={allowedDomains} placeholder="api.example.com" />
+				</div>
+			{/if}
+			{#if networkMode !== 'none'}
+				<div class="field-block">
+					<h3>Always blocked</h3>
+					<ListEditor bind:items={deniedDomains} placeholder="tracker.example.com" addLabel="Block" />
+				</div>
+			{/if}
+			{#if backend.kind === 'process'}
+				<label class="check">
+					<input type="checkbox" bind:checked={allowLocalBinding} />
+					<span>Allow local ports (for dev servers)</span>
+				</label>
+			{/if}
 		</Section>
 
 		<Section title="Credentials" summary={credSummary} bind:open={openSection.creds}>
 			<div class="small muted">
 				Passed to the agent as environment variables. Values are stored on this server only and never shown again.
 				<strong>Direct</strong>: the agent can read the real value. <strong>Masked</strong>: the agent sees a placeholder,
-				and the sandbox swaps in the real value only on HTTPS requests to the hosts you list (experimental).
+				and the sandbox swaps in the real value only on HTTPS requests to the hosts you list.
+				{#if backend.capabilities.masking.support === 'no'}<strong>{backend.label} cannot mask keys.</strong>{/if}
 			</div>
 			{#each credentials as c, i (i)}
 				<div class="cred">
@@ -417,7 +473,7 @@
 	legend { font-weight: 700; font-size: 0.85rem; text-transform: uppercase; margin-bottom: 6px; }
 	.agents { display: flex; flex-direction: column; gap: 8px; }
 	.agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-	.agent { flex-direction: column; align-items: flex-start; text-transform: none; gap: 4px; box-shadow: none; }
+	.agent { flex-direction: column; align-items: flex-start; text-align: left; text-transform: none; gap: 4px; box-shadow: none; }
 	.agent.selected { background: var(--accent); color: #111; box-shadow: 3px 3px 0 var(--line); }
 	.agent.selected .muted { color: #333; }
 	.notice pre { margin: 6px 0 0; white-space: pre-wrap; }

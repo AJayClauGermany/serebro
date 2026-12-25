@@ -10,20 +10,24 @@ import type {
 	CredentialInput,
 	EnvironmentInput,
 	EnvironmentView,
-	HarnessId,
 	SessionView
 } from '#lib/types.ts';
 import { InvalidInput } from './errors.ts';
+import { findHarness, findSandbox } from './plugins/registry.ts';
 
 const List = Schema.mutable(Schema.Array(Schema.String));
 /** Make a struct key optional, using `value` when it is missing. */
 const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) =>
 	Schema.withDecodingDefaultKey<S>(Effect.succeed(value))(schema);
 
-export const HarnessIdSchema = Schema.Literals(['claude-code', 'codex', 'grok-build', 'opencode', 'pi']);
+// Ids are plain text in stored data: an environment must stay readable after the plugin that
+// added its agent or sandbox is gone. Input from the browser is checked against what exists.
+const Id = Schema.String;
 const CredentialMode = Schema.Literals(['direct', 'masked']);
 const PolicyFileMode = Schema.Literals(['auto', 'custom', 'off']);
-const SandboxChoice = Schema.Literals(['auto', 'srt', 'nono']);
+const NetworkMode = Schema.Literals(['limited', 'open', 'none']);
+const ApprovalMode = Schema.Literals(['ask', 'edits', 'auto']);
+const Options = Schema.Record(Schema.String, Schema.String);
 
 // ---------- stored data ----------
 
@@ -41,6 +45,8 @@ const FilesystemConfig = Schema.Struct({
 });
 
 const NetworkConfig = Schema.Struct({
+	// Missing in environments from before there was a choice.
+	mode: withDefault(NetworkMode, 'limited'),
 	allowedDomains: List,
 	deniedDomains: List,
 	packageManagers: Schema.Boolean,
@@ -60,10 +66,12 @@ export const StoredEnvironment = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	workspace: Schema.String,
-	harness: HarnessIdSchema,
+	harness: Id,
 	model: Schema.String,
 	// Environments saved before nono support have no `sandbox`.
-	sandbox: withDefault(SandboxChoice, 'auto'),
+	sandbox: withDefault(Id, 'auto'),
+	sandboxOptions: withDefault(Options, {}),
+	approval: withDefault(ApprovalMode, 'auto'),
 	filesystem: FilesystemConfig,
 	network: NetworkConfig,
 	// Environments saved before policy files existed have no `policyFile`.
@@ -78,7 +86,7 @@ export const Session = Schema.Struct({
 	id: Schema.String,
 	environmentId: Schema.String,
 	title: Schema.String,
-	harness: HarnessIdSchema,
+	harness: Id,
 	model: Schema.String,
 	agentSessionId: Schema.optionalKey(Schema.String),
 	createdAt: Schema.String,
@@ -103,19 +111,22 @@ const EnvironmentInputSchema = Schema.Struct({
 		Schema.isNonEmpty(message('Workspace folder is required')),
 		Schema.makeFilter((s: string) => s.startsWith('/') || s.startsWith('~') || 'Workspace must be an absolute path (or start with ~)')
 	),
-	harness: HarnessIdSchema.annotate(message('Pick a coding agent')),
+	harness: Text.check(Schema.makeFilter((id: string) => !!findHarness(id) || 'Pick a coding agent')),
 	model: withDefault(Text, ''),
-	sandbox: withDefault(SandboxChoice, 'auto'),
+	sandbox: withDefault(Text.check(Schema.makeFilter((id: string) => id === 'auto' || !!findSandbox(id) || 'Pick a sandbox')), 'auto'),
+	sandboxOptions: withDefault(Options, {}),
+	approval: withDefault(ApprovalMode, 'auto'),
 	filesystem: withDefault(
 		Schema.Struct({ readWrite: InputList, denyRead: InputList, allowRead: InputList, denyWrite: InputList }),
 		{}
 	),
 	network: withDefault(
 		Schema.Struct({
-		allowedDomains: InputList,
-		deniedDomains: InputList,
-		packageManagers: withDefault(Schema.Boolean, false),
-		harnessDefaults: withDefault(Schema.Boolean, true),
+			mode: withDefault(NetworkMode, 'limited'),
+			allowedDomains: InputList,
+			deniedDomains: InputList,
+			packageManagers: withDefault(Schema.Boolean, false),
+			harnessDefaults: withDefault(Schema.Boolean, true),
 			allowLocalBinding: withDefault(Schema.Boolean, false)
 		}),
 		{}
@@ -146,6 +157,12 @@ const EnvironmentInputSchema = Schema.Struct({
 		[]
 	)
 });
+
+/** Keep only options the sandbox has, so a value for one sandbox never sticks to another. */
+function knownOptions(sandbox: string, given: Readonly<Record<string, string>>) {
+	const known = (findSandbox(sandbox)?.options ?? []).map((o) => o.id);
+	return Object.fromEntries(Object.entries(given).flatMap(([k, v]) => (known.includes(k) && v.trim() ? [[k, v.trim()]] : [])));
+}
 
 const clean = (list: readonly string[]) => list.map((s) => s.trim()).filter(Boolean);
 
@@ -178,6 +195,8 @@ export const decodeEnvironmentInput = (body: unknown): Effect.Effect<Environment
 				harness: b.harness,
 				model: b.model || 'default',
 				sandbox: b.sandbox,
+				sandboxOptions: knownOptions(b.sandbox, b.sandboxOptions),
+				approval: b.approval,
 				filesystem: {
 					readWrite: clean(b.filesystem.readWrite),
 					denyRead: clean(b.filesystem.denyRead),
@@ -204,6 +223,30 @@ export const CreateSessionBody = Schema.Struct({
 
 export const SaveMessagesBody = Schema.Struct({ messages: Transcript });
 
+export const ImportBody = Schema.Struct({ sandbox: Schema.String, content: Schema.String });
+
+const McpInput = Schema.Struct({
+	name: Text.check(Schema.makeFilter((n: string) => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(n) || 'Use letters, digits, hyphens and underscores for the name')),
+	transport: Schema.Literals(['stdio', 'http', 'sse']),
+	command: Schema.optionalKey(Text),
+	args: Schema.optionalKey(List),
+	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	url: Schema.optionalKey(Text),
+	headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+});
+
+/** One change to an agent's own settings files. `hash` is the version the change was made against. */
+export const HarnessSettingsBody = Schema.Struct({
+	hash: Schema.String,
+	/** Null removes the setting. */
+	model: Schema.optionalKey(Schema.NullOr(Text)),
+	approval: Schema.optionalKey(Schema.NullOr(ApprovalMode)),
+	addMcp: Schema.optionalKey(McpInput),
+	removeMcp: Schema.optionalKey(Schema.String),
+	/** Copy servers from another agent's settings, keys included. */
+	copyMcp: Schema.optionalKey(Schema.Struct({ from: Schema.String, names: List }))
+});
+
 export const PolicyWriteBody = Schema.Struct({
 	target: Schema.Literals(['project', 'global', 'custom']),
 	content: Schema.String
@@ -213,6 +256,5 @@ export const PolicyWriteBody = Schema.Struct({
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const assert = <T extends true>() => {};
-assert<Same<typeof HarnessIdSchema.Type, HarnessId>>();
 assert<Same<typeof Session.Type, SessionView>>();
 assert<Same<Omit<StoredEnvironment, 'credentials'>, Omit<EnvironmentView, 'credentials'>>>();

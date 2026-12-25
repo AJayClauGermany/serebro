@@ -1,0 +1,183 @@
+// Anthropic's sandbox-runtime (srt): bubblewrap on Linux, Seatbelt on macOS, and a
+// filtering proxy. https://github.com/anthropic-experimental/sandbox-runtime
+
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { Option } from 'effect';
+import type { AccessEntry, ImportedRules, SystemCheck } from '#lib/types.ts';
+import { serverConfig } from '../config.ts';
+import { validatePolicy } from '../policy-file.ts';
+import type { SandboxPlan, SandboxPlugin, SandboxSpec } from '../plugins/api.ts';
+import { line, q } from '../shell.ts';
+import { bwrapRefusal } from './bwrap.ts';
+import { tool, unsupported } from './checks.ts';
+
+const require = createRequire(import.meta.url);
+
+function srtBinary(): string {
+	if (Option.isSome(serverConfig.srtBin)) return serverConfig.srtBin.value;
+	const pkg = require.resolve('@anthropic-ai/sandbox-runtime/package.json');
+	return path.join(path.dirname(pkg), 'dist', 'cli.js');
+}
+
+const SETTINGS_FILE = 'srt-settings.json';
+
+type FsEntry = string | { path: string; literal: true };
+export const entryPath = (e: unknown) => (typeof e === 'string' ? e : ((e as { path?: string })?.path ?? ''));
+export const asList = (v: unknown): FsEntry[] => (Array.isArray(v) ? (v as FsEntry[]) : []);
+
+export const POLICY_FILE_NOTE = 'Sandbox policy file';
+
+function compile(spec: SandboxSpec): SandboxPlan {
+	const fromFile = !!spec.policyFile;
+	const { network: netIn = {}, filesystem: fsIn = {}, credentials: fileCreds = {}, ...otherKeys } = spec.policyFile ?? {};
+	const blocks: string[] = [];
+	if (spec.network.mode === 'open')
+		blocks.push('sandbox-runtime cannot open the whole network: it always needs a list of domains. Choose "Only these websites" under Network, or pick another sandbox.');
+	// srt puts `claude-socks-<16 letters>.sock` there, and Linux limits a socket's path to 107 bytes.
+	if (spec.platform === 'linux' && Buffer.byteLength(spec.tmpDir) > 72)
+		blocks.push(`The temp folder path is too long for sandbox-runtime: ${spec.tmpDir}. It is in your home folder, so this user needs a shorter home path, or pick another sandbox.`);
+
+	// Paths keep the file's original form (including { path, literal } entries); additions are appended.
+	const keepOrAdd = (orig: unknown, values: string[]): FsEntry[] => {
+		const out = fromFile ? [...asList(orig)] : [];
+		const have = new Set(out.map(entryPath));
+		for (const v of values) if (!have.has(v)) out.push(v);
+		return out;
+	};
+	const paths = (list: AccessEntry[]) => list.map((e) => e.value);
+	const policyFiles = new Set(paths(spec.files.denyWrite.filter((e) => e.source === 'runtime' && e.note?.startsWith(POLICY_FILE_NOTE))));
+	const masked = spec.credentials.masked.map(({ name, hosts }) => ({ name, mode: 'mask', ...(hosts.length ? { injectHosts: hosts } : {}) }));
+	const fileMasked = asList(fileCreds.envVars) as unknown[];
+
+	const settings = {
+		...otherKeys,
+		network: {
+			...netIn,
+			allowedDomains: keepOrAdd(netIn.allowedDomains, spec.network.allowed),
+			deniedDomains: keepOrAdd(netIn.deniedDomains, spec.network.denied),
+			allowLocalBinding: spec.network.localPorts,
+			...(masked.length && !netIn.tlsTerminate ? { tlsTerminate: {} } : {})
+		},
+		filesystem: {
+			...fsIn,
+			denyRead: keepOrAdd(fsIn.denyRead, paths(spec.files.denyRead)),
+			allowRead: keepOrAdd(fsIn.allowRead, paths(spec.files.allowRead)),
+			allowWrite: keepOrAdd(fsIn.allowWrite, paths(spec.files.readWrite)),
+			denyWrite: keepOrAdd(fsIn.denyWrite, paths(spec.files.denyWrite)).map((e) =>
+				typeof e === 'string' && policyFiles.has(e) ? { path: e, literal: true as const } : e
+			)
+		},
+		...(masked.length || fileMasked.length ? { credentials: { ...fileCreds, envVars: [...fileMasked, ...masked] } } : {})
+	};
+
+	const launcher = `${q(process.execPath)} ${q(srtBinary())} --settings ${q(path.join(spec.dir, SETTINGS_FILE))}`;
+	return {
+		settings,
+		files: [{ name: SETTINGS_FILE, content: JSON.stringify(settings, null, 2) }],
+		unenforceable: [],
+		blocks,
+		warnings:
+			spec.harness.id === 'opencode' && spec.platform === 'linux'
+				? ['Chatting with OpenCode in the browser needs host-to-sandbox networking, which the Linux sandbox does not provide yet. Starting it from a terminal works.']
+				: [],
+		filesNote:
+			'Everything else on this machine is read-only, except the paths listed under "Cannot read". Writes anywhere else are blocked. Shell startup files and .git/hooks are always protected.',
+		networkNote: 'All other network destinations are blocked. Traffic goes through a filtering proxy.',
+		// sandbox-runtime always allows writes to /tmp/claude but only binds it if it exists.
+		createDirs: ['/tmp/claude'],
+		exec: `${launcher} -c`,
+		launch: { run: `${launcher} ${line(...spec.argv)}` }
+	};
+}
+
+function checks(platform: NodeJS.Platform): SystemCheck[] {
+	if (platform === 'linux') {
+		const apt = (pkg: string) => `sudo apt-get install ${pkg}   # or your distro's equivalent`;
+		const tools = [
+			tool('bwrap', 'bwrap (filesystem and process isolation)', apt('bubblewrap')),
+			tool('socat', 'socat (network proxy bridge)', apt('socat')),
+			tool('rg', 'rg (scanning for protected files)', apt('ripgrep'))
+		];
+		if (tools[0].ok) {
+			const refusal = bwrapRefusal(tools[0].detail, false);
+			tools.push({
+				name: 'bubblewrap can start a sandbox',
+				ok: refusal === null,
+				detail: refusal ?? 'yes',
+				fix: 'Allow unprivileged user namespaces on this machine, or install nono and use that'
+			});
+		}
+		return tools;
+	}
+	if (platform === 'darwin') return [tool('sandbox-exec', 'sandbox-exec (Seatbelt)', 'Built into macOS'), tool('rg', 'rg (ripgrep)', 'brew install ripgrep')];
+	return unsupported(platform, 'sandbox-runtime supports Linux and macOS.');
+}
+
+/** Reads a .srt-settings.json into Serebro's own rules. (To keep using the file itself, see "Policy file".) */
+export function importSrt(text: string): ImportedRules {
+	const v = validatePolicy(text);
+	if (!v.ok) throw new Error(v.errors.join('\n'));
+	const { filesystem: f = {}, network: n = {}, credentials: c = {}, ...rest } = v.config as Record<string, any>;
+	const list = (x: unknown) => asList(x).map(entryPath).filter(Boolean);
+	const known = { f: ['denyRead', 'allowRead', 'allowWrite', 'denyWrite'], n: ['allowedDomains', 'deniedDomains', 'allowLocalBinding'] };
+	return {
+		filesystem: {
+			readWrite: list(f.allowWrite).filter((p) => p !== '.'),
+			denyRead: list(f.denyRead),
+			allowRead: list(f.allowRead),
+			denyWrite: list(f.denyWrite)
+		},
+		network: { mode: 'limited', allowedDomains: list(n.allowedDomains), deniedDomains: list(n.deniedDomains), allowLocalBinding: !!n.allowLocalBinding },
+		credentials: asList(c.envVars).map((e) => {
+			const x = e as unknown as { name: string; mode?: string; injectHosts?: string[] };
+			return { name: x.name, mode: 'masked' as const, injectHosts: x.injectHosts ?? [] };
+		}),
+		options: {},
+		ignored: [
+			...Object.keys(rest),
+			...Object.keys(f).filter((k) => !known.f.includes(k)).map((k) => `filesystem.${k}`),
+			...Object.keys(n).filter((k) => !known.n.includes(k)).map((k) => `network.${k}`),
+			...Object.keys(c).filter((k) => k !== 'envVars').map((k) => `credentials.${k}`)
+		]
+	};
+}
+
+export const srt: SandboxPlugin = {
+	id: 'srt',
+	label: 'sandbox-runtime (srt)',
+	vendor: 'Anthropic',
+	homepage: 'https://github.com/anthropic-experimental/sandbox-runtime',
+	kind: 'process',
+	platforms: ['linux', 'darwin'],
+	summary: 'Wraps the agent on this machine, with rules for files and websites. Nothing to download, and your own tools keep working.',
+	capabilities: {
+		write: { support: 'yes' },
+		hide: { support: 'yes' },
+		protect: { support: 'yes' },
+		offline: { support: 'yes' },
+		domains: { support: 'yes' },
+		masking: { support: 'yes', note: 'Experimental. Clients that pin certificates refuse it.' },
+		ports: { support: 'yes' },
+		home: { support: 'yes' }
+	},
+	quirks: [
+		'The agent can read your whole machine except the paths you hide.',
+		'The network always needs a list of domains. It cannot be opened completely.',
+		'Already have a .srt-settings.json? Serebro can use it as it is (see "Policy file").'
+	],
+	settingsLabel: 'sandbox-runtime settings',
+	verified: 'run',
+	policyFiles: true,
+	chat: true,
+	checks,
+	limit(platform, list) {
+		if (platform !== 'linux' || !list.every((c) => c.ok)) return undefined;
+		const refusal = bwrapRefusal(list[0].detail, true);
+		return refusal === null
+			? undefined
+			: `bubblewrap cannot mount /proc on this machine (${refusal}). sandbox-runtime only works here with a policy file that sets enableWeakerNestedSandbox.`;
+	},
+	compile,
+	import: { label: 'sandbox-runtime settings (.srt-settings.json)', parse: importSrt }
+};

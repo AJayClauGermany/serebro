@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AccessEntry } from '#lib/types.ts';
-import { compileNonoProfile, proxyHostPort, type NonoPolicyInput } from './nono-policy.ts';
+import { compileNonoProfile, proxyHostPort, type NonoPolicyInput } from './nono-profile.ts';
 
 const you = (value: string): AccessEntry => ({ value, source: 'you' });
 

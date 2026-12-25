@@ -1,62 +1,86 @@
 # Serebro
 
-A web control panel for running coding agents inside a sandbox you control.
+One place to set up coding agents and the sandboxes they run in.
 
-You create an **environment**: the project folder the agent works in, the agent to run, and exactly which files, websites and keys it can use. Serebro shows you what the agent can and cannot touch, lets you test the sandbox with one click, then gives you a chat with the agent.
+Every sandbox has its own config format, and so does every coding agent. Serebro is the layer in between: you say once which folder, files, websites and keys an agent may use, pick any sandbox and any agent, and Serebro writes the settings both of them understand. Then you start it from your terminal, or chat with it in the browser.
 
-- **Sandbox:** [Anthropic sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime) (`srt`): bubblewrap on Linux, Seatbelt on macOS, plus a filtering network proxy. Where srt cannot run, [nono](https://github.com/nolabs-ai/nono) (Landlock on Linux, Seatbelt on macOS) can be used instead. See [Choosing a sandbox](#choosing-a-sandbox).
-- **Agents:** Claude Code, Codex, Grok Build, OpenCode and Pi, through the [TanStack AI](https://tanstack.com/ai) harness adapters.
-- **UI:** SvelteKit + `@tanstack/ai-svelte`.
+Serebro is not a sandbox and not an agent. It sets up the ones you already have:
+
+- **Sandboxes:** sandbox-runtime (srt), nono, Docker, Podman, Apple container, Docker Sandboxes (sbx), microsandbox, brig, OpenShell, asb, Vercel Sandbox
+- **Agents:** Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Pi, Crush, Droid, goose, Amp, Aider
+- **Yours:** add either with a [plugin](#plugins)
 
 ## Quick start
 
 ```bash
 pnpm install
+```
+
+```bash
 pnpm dev
 ```
 
-Open http://localhost:5173, click **New environment**, fill it in, then **Run checks** and **New chat**.
+Open http://localhost:5173 and click **New environment**. An environment is one agent, one sandbox and one set of rules. Then, on its page:
 
-### Requirements
+1. **Run checks** tries the rules for real inside the sandbox.
+2. **Prepare** writes the sandbox's settings and a `launch.sh`. Run that one line in any terminal. It loads the keys, does the sandbox's own set-up steps and starts the agent. It is rewritten when you change the environment, and removed if the environment may no longer start.
+3. **New chat** runs the agent from the browser instead (srt and nono, with Claude Code, Codex, Grok Build, OpenCode or Pi).
 
-| | Linux | macOS |
-|---|---|---|
-| Node.js 20+ | ✔ | ✔ |
-| Sandbox tools | `bubblewrap`, `socat`, `ripgrep` (`sudo apt-get install bubblewrap socat ripgrep`) | `ripgrep` (`brew install ripgrep`) |
-| The agent's CLI | see below | see below |
+You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **Agents** pages show what is installed and how to get the rest.
 
-The home page lists anything missing. If the sandbox tools cannot be installed or do not work (for example in a container without user namespaces), install [nono](https://nono.sh/docs/cli/getting_started/installation) instead: Serebro then needs none of them.
+## Sandboxes
 
-| Agent | Install | Key it needs | Model API domain |
-|---|---|---|---|
-| Claude Code | `npm i -g @anthropic-ai/claude-code` | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
-| Codex | `npm i -g @openai/codex` | `CODEX_API_KEY` | `api.openai.com` |
-| Grok Build | xAI's `grok` CLI | `XAI_API_KEY` | `api.x.ai` |
-| OpenCode | `npm i -g opencode-ai` | the model provider's key | the provider's API + `models.dev` |
-| Pi | `npm i -g @earendil-works/pi-coding-agent pi-acp` | the model provider's key | the provider's API |
+| | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Uses your logins | Tested |
+|---|---|---|---|---|---|---|---|---|
+| sandbox-runtime (srt) | On this machine | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Run |
+| nono | On this machine | macOS | – | ✔ | ✔ | – | ✔ | Run |
+| Docker | Container | ✔ | ✔ | ✔ | – | – | ✔ | Run |
+| Podman | Container | ✔ | ✔ | ✔ | – | – | ✔ | Docs |
+| Apple container | MicroVM | ✔ | ✔ | – | – | – | ✔ | Docs |
+| Docker Sandboxes (sbx) | MicroVM | – | ✔ | ✔ | with a machine-wide deny-all | ✔ | – | Docs |
+| microsandbox | MicroVM | – | – | ✔ | ✔ | ✔ | – | Config |
+| brig | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
+| OpenShell | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
+| asb | Container | – | – | ✔ | – | – | ✔ | Docs |
+| Vercel Sandbox | Cloud | – | – | ✔ | ✔ | – | – | Docs |
+
+All of them can limit where the agent writes. "Hide" and "protect" are about a path *inside* a folder the agent may use, such as `.env` in the project.
+
+**Tested** says how far each adapter has been tried. *Run*: agents and the checks were run in it. *Config*: the vendor's own tool accepted the generated settings, but no agent has been run. *Docs*: written from the vendor's documentation and not run yet, so check the generated commands ("What it runs") before you rely on them.
+
+**A rule is never dropped quietly.** If the sandbox you pick cannot enforce one, the environment does not start, the reason is shown, and the form marks the sandboxes that can. A sandbox picked by name is never swapped for another one. **Automatic** uses srt, or nono where srt cannot run, and never anything else.
+
+**Import:** the form can read an existing srt, nono, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
+
+The list started from [awesome-sandbox](https://github.com/restyler/awesome-sandbox). The Sandboxes page names the ones there that have no adapter, and why.
+
+## Agents
+
+The **Agents** page shows and edits each agent's own settings file, whatever its place and format: default model, when it asks for approval, and MCP servers. You can copy MCP servers from one agent to another. Comments and unknown settings are kept, an edit is refused if the file changed since the page was opened, and the old version is kept in the data folder. Key values are never sent to the browser.
+
+In containers Serebro builds a small image with the agent in it. Grok Build and goose have no recipe yet: set **Image** to one of your own.
+
+## Plugins
+
+A sandbox or agent of your own is one `.mjs` file in `.serebro/plugins/`. Start from [`examples/plugins/my-tools.mjs`](examples/plugins/my-tools.mjs). All fields are described in [`src/lib/server/plugins/api.ts`](src/lib/server/plugins/api.ts), and the built-in ones use the same interface.
+
+- A **sandbox** says what it can do and has one function, `compile(spec)`, that turns Serebro's rules into its files and commands and names every rule it cannot enforce. An optional `import` reads its config back.
+- An **agent** says which command starts it, which websites, folders and keys it needs, and where its settings are.
+
+Plugins are loaded when Serebro starts. One that fails to load is reported on the Sandboxes page and does not stop the others. A plugin runs with Serebro's full access to your machine, so only add ones you trust.
 
 ## What an environment controls
 
 | Area | Default | You can change |
 |---|---|---|
 | **Files: write** | Blocked everywhere except the workspace, the agent's own config folder (for example `~/.claude`) and a private temp folder | Add writable folders, protect files such as `.env` |
-| **Files: read** | Allowed, except for folders that usually hold logins (`~/.ssh`, `~/.aws`, `~/.gnupg`, …) and Serebro's own data folder | Hide more paths, re-allow sub-paths |
-| **Network** | Blocked except the agent's model API | Add domains, package registries, local ports, block lists |
+| **Files: read** | srt: allowed, except for folders that usually hold logins (`~/.ssh`, `~/.aws`, `~/.gnupg`, …) and Serebro's own data folder | Hide more paths, re-allow sub-paths |
+| **Network** | Blocked except the agent's model API | Add domains, package registries, local ports, block lists. Or allow any website, or turn the network off |
 | **Credentials** | The agent gets **no** environment variables from your machine | Add keys as **direct** (agent can read them) or **masked** (agent sees a placeholder, and the real value is only sent to the hosts you list) |
 
-The access panel and the enforced sandbox settings are built by one function (`src/lib/server/policy.ts`), so what you see is what runs. Expand **Raw sandbox-runtime settings** (or **Raw nono profile**) to see the exact config.
+The access panel and the enforced sandbox settings are built by one function (`src/lib/server/policy.ts`), so what you see is what runs. Expand **Raw …** at the bottom of the panel to see the exact config.
 
-## Choosing a sandbox
-
-Each environment has a **Sandbox** setting:
-
-| Setting | What runs |
-|---|---|
-| **Automatic** (default) | sandbox-runtime when its tools are installed and bubblewrap can actually start a full sandbox (including a fresh `/proc`, which unprivileged containers refuse), otherwise nono |
-| **sandbox-runtime (srt)** | Always srt. If it cannot run, the environment does not start. |
-| **nono** | Always nono. If it is not installed, the environment does not start. |
-
-Serebro never swaps a sandbox you picked by name, and it never drops a rule a sandbox cannot enforce: the environment is blocked and the access panel says why.
+## sandbox-runtime and nono
 
 nono is found on `PATH`, or set `SEREBRO_NONO_BIN` to its location. It differs from srt in these ways:
 
@@ -111,13 +135,21 @@ Browser (Svelte, createChat) ──SSE── /api/chat
                               agent CLI inside bubblewrap/Landlock/Seatbelt + filtering proxy
 ```
 
-`localSandbox` is a TanStack AI `SandboxProvider`. It reuses the local-process handle and wraps every command the agent runs in the environment's sandbox (`wrapCommand` in `src/lib/server/sandbox-backends.ts`). Each environment gets its own generated settings file: srt settings, or a nono profile built by `src/lib/server/nono-policy.ts`.
+`localSandbox` is a TanStack AI `SandboxProvider`. It reuses the local-process handle and wraps every command the agent runs in the environment's sandbox (the plan's `exec`).
+
+| Where | What |
+|---|---|
+| `src/lib/server/policy.ts` | Serebro's rules → a plain `SandboxSpec`, and the access report |
+| `src/lib/server/sandboxes/` | One adapter per sandbox: `SandboxSpec` → files and commands |
+| `src/lib/server/harnesses/` | The agents, and reading and editing their settings |
+| `src/lib/server/launch.ts` | `launch.sh` |
+| `src/lib/server/plugins/` | The interface, the registry and the loader |
 
 ### Errors (Effect)
 
 The server code uses [Effect](https://effect.website) v4 (stable modules only) so failures are typed and handled in one place:
 
-- **Expected failures are tagged errors** (`src/lib/server/errors.ts`): `NotFound`, `InvalidInput`, `PolicyInvalid`, `SandboxBlocked`, `FileSystemError`, `StoreCorrupt`. Each function's type lists the ones it can fail with.
+- **Expected failures are tagged errors** (`src/lib/server/errors.ts`): `NotFound`, `InvalidInput`, `PolicyInvalid`, `SandboxBlocked`, `Conflict`, `FileSystemError`, `StoreCorrupt`. Each function's type lists the ones it can fail with.
 - **`src/lib/server/http.ts`** runs route effects and maps each error to a status in one exhaustive switch. Anything unexpected is logged with its full cause and the client gets a generic 500.
 - **Everything crossing a boundary is validated with `Schema`** (`src/lib/server/schemas.ts`): request bodies, and every data file when it is read. A corrupt data file fails loudly and is never overwritten.
 - **`Store`** (`src/lib/server/store.ts`) is an Effect service; its writes run one at a time so concurrent requests cannot lose updates.
@@ -138,7 +170,9 @@ Everything is stored in `./.serebro` (change it with `SEREBRO_DATA_DIR`):
 - `environments.json`: environment configs, with no secrets
 - `secrets.json`: credential values (file mode 0600). They are never sent to the browser, and the sandbox cannot read this folder.
 - `sessions.json`, `messages/`: chats
-- `sandboxes/<id>/srt-settings.json`: generated sandbox config (the effective one, including Serebro's additions)
+- `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600)
+- `backups/`: earlier versions of agent settings files Serebro changed. They may hold keys (file mode 0600)
+- `plugins/`: your plugins
 
 ### Security
 
@@ -156,7 +190,9 @@ To put it behind your own authenticating proxy, set `SEREBRO_ALLOWED_HOSTS=sereb
 - **OpenCode on Linux:** OpenCode runs an HTTP server that the host must reach, and the Linux sandbox has its own network namespace. Use macOS or another agent for now.
 - **Pi** picks its model from its own settings (`~/.pi/agent/settings.json`), not from Serebro.
 - **Masked credentials** use sandbox-runtime's experimental TLS-terminating proxy. Some clients that pin certificates will reject it.
-- Agents run unattended inside the sandbox (no per-command approval prompts). The sandbox is the boundary.
+- In browser chats agents run unattended (no approval prompts). The sandbox is the boundary. From a terminal, each environment can choose when the agent asks.
+- **Browser chats** work with srt and nono only. Use the terminal for the others.
+- **Containers and `.env.local`:** a file can only be hidden or protected if it exists. `launch.sh` stops if one that a rule is about has appeared since.
 - Upstream proxies: `HTTPS_PROXY`/`HTTP_PROXY` on the Serebro server are passed to `srt`, which uses them as a parent proxy.
 
 ## Scripts

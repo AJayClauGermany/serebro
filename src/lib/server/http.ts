@@ -21,6 +21,7 @@ function status(e: AppError): number {
 		case 'PolicyInvalid':
 			return 422;
 		case 'SandboxBlocked':
+		case 'Conflict':
 			return 409;
 		case 'FileSystemError':
 		case 'StoreCorrupt':

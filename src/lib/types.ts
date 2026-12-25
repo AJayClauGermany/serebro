@@ -1,7 +1,8 @@
 // Shared types used by both the server and the browser.
 // Secrets never cross this boundary: the browser only ever sees `CredentialView`.
 
-export type HarnessId = 'claude-code' | 'codex' | 'grok-build' | 'opencode' | 'pi';
+/** Id of a coding agent. Built-in ones and any added by a plugin (see `plugins/api.ts`). */
+export type HarnessId = string;
 
 /** How a credential is handed to the agent. */
 export type CredentialMode =
@@ -47,7 +48,17 @@ export interface FilesystemConfig {
 	denyWrite: string[];
 }
 
+/** What the agent may reach on the network. */
+export type NetworkMode =
+	/** Only the allowed domains. */
+	| 'limited'
+	/** Any website. */
+	| 'open'
+	/** Nothing at all. */
+	| 'none';
+
 export interface NetworkConfig {
+	mode: NetworkMode;
 	/** Domains the agent may connect to. Wildcards like `*.example.com` are allowed. */
 	allowedDomains: string[];
 	/** Always blocked, even if matched by an allowed wildcard. */
@@ -60,15 +71,20 @@ export interface NetworkConfig {
 	allowLocalBinding: boolean;
 }
 
-/** A sandbox that can enforce an environment's rules. */
-export type SandboxBackendId =
-	/** Anthropic sandbox-runtime: bubblewrap (Linux) or Seatbelt (macOS) plus a filtering proxy. */
-	| 'srt'
-	/** nono: Landlock (Linux) or Seatbelt (macOS) plus a filtering proxy. One binary, no bubblewrap. */
-	| 'nono';
+/** Id of a sandbox. Built-in ones and any added by a plugin (see `plugins/api.ts`). */
+export type SandboxBackendId = string;
 
 /** Which sandbox an environment asks for. `auto` prefers srt and uses nono when srt cannot run. */
-export type SandboxChoice = 'auto' | SandboxBackendId;
+export type SandboxChoice = string;
+
+/** How often the agent stops to ask when it is started from a terminal. */
+export type ApprovalMode =
+	/** Ask before editing files or running commands. */
+	| 'ask'
+	/** Edit files freely, ask before running commands. */
+	| 'edits'
+	/** Never ask: the sandbox is the boundary. */
+	| 'auto';
 
 /** Where the sandbox policy comes from. */
 export type PolicyFileMode =
@@ -103,6 +119,9 @@ export interface EnvironmentView {
 	harness: HarnessId;
 	model: string;
 	sandbox: SandboxChoice;
+	/** Settings only this sandbox understands (image, ports, …), by option id. */
+	sandboxOptions: Record<string, string>;
+	approval: ApprovalMode;
 	filesystem: FilesystemConfig;
 	network: NetworkConfig;
 	policyFile: PolicyFileConfig;
@@ -117,6 +136,9 @@ export interface EnvironmentInput {
 	harness: HarnessId;
 	model: string;
 	sandbox: SandboxChoice;
+	/** Settings only this sandbox understands (image, ports, …), by option id. */
+	sandboxOptions: Record<string, string>;
+	approval: ApprovalMode;
 	filesystem: FilesystemConfig;
 	network: NetworkConfig;
 	policyFile: PolicyFileConfig;
@@ -140,6 +162,15 @@ export interface AccessReport {
 		label: string;
 		/** Why this one (the environment asked for it, or auto picked it). */
 		reason: string;
+		kind: SandboxKind;
+		/** False when the agent has a home folder of its own, so your logins and settings are not there. */
+		usesHostHome: boolean;
+		/** What the generated settings are called, e.g. "nono profile". */
+		settingsLabel: string;
+		/** True when chats in the browser can run in this sandbox. */
+		chat: boolean;
+		/** True when "Run checks" works for this sandbox. */
+		canProbe: boolean;
 	};
 	filesystem: {
 		readWrite: AccessEntry[];
@@ -151,6 +182,7 @@ export interface AccessReport {
 		denyWrite: AccessEntry[];
 	};
 	network: {
+		mode: NetworkMode;
 		allowed: AccessEntry[];
 		denied: AccessEntry[];
 		localBinding: boolean;
@@ -173,7 +205,7 @@ export interface AccessReport {
 	hash: string;
 	/** Set when the sandbox must not start (an invalid policy file, a rule the sandbox cannot enforce). */
 	blocked: string | null;
-	/** Raw settings handed to the sandbox: srt settings or a nono profile (secrets are never included). */
+	/** Raw settings handed to the sandbox, whatever form it takes (secrets are never included). */
 	rawSettings: unknown;
 	warnings: string[];
 }
@@ -192,6 +224,7 @@ export interface HarnessInfo {
 	id: HarnessId;
 	label: string;
 	vendor: string;
+	homepage?: string;
 	defaultModel: string;
 	models: string[];
 	binary: string;
@@ -200,7 +233,49 @@ export interface HarnessInfo {
 	domains: string[];
 	writePaths: string[];
 	notes?: string;
+	/** Where the agent itself is found on this machine. A container or microVM has its own copy. */
 	installed: boolean;
+	/** True when Serebro can chat with it in the browser. Every agent can be started from a terminal. */
+	chat: boolean;
+	/** Approval modes its command line supports. */
+	approvals: ApprovalMode[];
+	/** True when Serebro can read and change the agent's own settings file. */
+	hasSettings: boolean;
+	/** Set for an agent that came from a plugin: the plugin's file name. */
+	plugin?: string;
+}
+
+/** The kind of wall around the agent, from lightest to strongest. */
+export type SandboxKind = 'process' | 'container' | 'microvm' | 'cloud';
+
+export type Support = 'yes' | 'partial' | 'no';
+export interface Capability {
+	support: Support;
+	note?: string;
+}
+
+/** What sandboxes have in common, in the order the UI shows them. */
+export const CAPABILITIES = [
+	['write', 'Limit writes', 'The agent can write only to the folders you list.'],
+	['hide', 'Hide files', 'Hide a file or folder that sits inside one the agent can use, such as .env.'],
+	['protect', 'Protect files', 'Make a file read-only inside a folder the agent can write.'],
+	['offline', 'Network off', 'Cut the agent off from the network completely.'],
+	['domains', 'Limit websites', 'Allow only the domains you list.'],
+	['masking', 'Mask keys', 'The agent sees a placeholder and the sandbox adds the real key on the way out.'],
+	['ports', 'Local ports', 'Run a dev server inside the sandbox.'],
+	['home', 'Uses your logins', 'The agent sees its own config folder on this machine, so existing logins and settings work.']
+] as const;
+export type CapabilityId = (typeof CAPABILITIES)[number][0];
+
+export interface SandboxOption {
+	id: string;
+	label: string;
+	help?: string;
+	type: 'text' | 'select' | 'boolean';
+	/** Value used when the environment does not set one. Booleans are "true" or "". */
+	default: string;
+	placeholder?: string;
+	choices?: Array<{ value: string; label: string }>;
 }
 
 export interface SystemCheck {
@@ -213,6 +288,24 @@ export interface SystemCheck {
 export interface SandboxBackendInfo {
 	id: SandboxBackendId;
 	label: string;
+	vendor: string;
+	homepage: string;
+	kind: SandboxKind;
+	/** One sentence: what it is and when to pick it. */
+	summary: string;
+	capabilities: Record<CapabilityId, Capability>;
+	options: SandboxOption[];
+	/** Things worth knowing before you use it. */
+	quirks: string[];
+	/** True when it reads sandbox-runtime policy files. */
+	policyFiles: boolean;
+	chat: boolean;
+	/** What its own config is called, when Serebro can import one. */
+	imports?: string;
+	/** How far the adapter has been exercised. */
+	verified: 'run' | 'config' | 'docs';
+	/** Set for a sandbox that came from a plugin: the plugin's file name. */
+	plugin?: string;
 	/** True when everything this sandbox needs is installed. */
 	available: boolean;
 	/** True for the one `auto` picks on this machine. */
@@ -225,6 +318,79 @@ export interface SandboxBackendInfo {
 	checks: SystemCheck[];
 }
 
+/** A sandbox Serebro knows about but has no adapter for, with the reason. */
+export interface CatalogEntry {
+	name: string;
+	homepage: string;
+	kind: string;
+	why: string;
+}
+
+/** What loading one plugin file did. */
+export interface PluginStatus {
+	file: string;
+	sandboxes: string[];
+	harnesses: string[];
+	error?: string;
+}
+
+/** Whether a sandbox could enforce an environment as it is set up now. */
+export interface SandboxFit {
+	id: SandboxBackendId;
+	label: string;
+	available: boolean;
+	ok: boolean;
+	/** Why not, when `ok` is false. */
+	reason?: string;
+}
+
+/** How to start an environment outside Serebro. */
+export interface LaunchView {
+	/** The one line to run. Null until the files have been written. */
+	script: string | null;
+	/** True when the files on disk were made from older settings. */
+	stale: boolean;
+	/** What the script does, as you would type it yourself. Secrets appear only as variable names. */
+	steps: Array<{ title: string; command: string }>;
+	/** Files the script uses. The one with secret values is listed without its content. */
+	files: Array<{ path: string; content: string | null }>;
+	notes: string[];
+}
+
+/** Rules read from a sandbox's own config, in Serebro's terms. */
+export interface ImportedRules {
+	workspace?: string;
+	filesystem: FilesystemConfig;
+	network: Pick<NetworkConfig, 'mode' | 'allowedDomains' | 'deniedDomains' | 'allowLocalBinding'>;
+	credentials: Array<{ name: string; mode: CredentialMode; injectHosts: string[] }>;
+	options: Record<string, string>;
+	/** Settings Serebro has no equivalent for. They are not imported. */
+	ignored: string[];
+}
+
+export interface McpServerView {
+	name: string;
+	transport: 'stdio' | 'http' | 'sse';
+	/** Command line or address. */
+	target: string;
+	/** Names of the variables and headers it sets. Values never leave the server. */
+	envNames: string[];
+	headerNames: string[];
+	enabled: boolean;
+}
+
+/** A coding agent's own settings, read from its config files. */
+export interface HarnessSettingsView {
+	files: Array<{ path: string; exists: boolean; what: string }>;
+	/** Undefined when the agent keeps no such setting; null when it is not set. */
+	model?: string | null;
+	approval?: { value: ApprovalMode | null; raw: string | null; choices: ApprovalMode[] };
+	mcp?: McpServerView[];
+	/** Changes whenever the files do. Sent back with an edit so a newer change is never overwritten. */
+	hash: string;
+	error?: string;
+}
+
 export interface SystemStatus {
 	platform: string;
 	/** True when at least one sandbox can run. */
@@ -232,6 +398,8 @@ export interface SystemStatus {
 	/** Checks to show: those of the sandbox `auto` picks, plus general ones. */
 	checks: SystemCheck[];
 	sandboxes: SandboxBackendInfo[];
+	plugins: PluginStatus[];
+	pluginDir: string;
 	harnesses: HarnessInfo[];
 	dataDir: string;
 }

@@ -1,12 +1,21 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import AccessPanel from '#lib/components/AccessPanel.svelte';
+	import LaunchPanel from '#lib/components/LaunchPanel.svelte';
 	import PolicyEditor from '#lib/components/PolicyEditor.svelte';
 	import type { ProbeResult } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const env = $derived(data.environment);
+
+	const noChat = $derived(
+		!data.harness.chat
+			? `Serebro cannot chat with ${data.harness.label} in the browser. Start it from a terminal.`
+			: !data.access.sandbox.chat
+				? `Chats in the browser do not work with ${data.access.sandbox.label}. Start the agent from a terminal.`
+				: ''
+	);
 
 	let probing = $state(false);
 	let probes = $state<ProbeResult[] | null>(null);
@@ -57,24 +66,32 @@
 					<dt>Agent</dt>
 					<dd>
 						{data.harness.label} · <code>{env.model}</code>
-						<span class="tag {data.harness.installed ? 'ok' : 'bad'}">{data.harness.installed ? 'installed' : 'not installed'}</span>
+						{#if data.access.sandbox.kind === 'process'}<span class="tag {data.harness.installed ? 'ok' : 'bad'}">{data.harness.installed ? 'installed' : 'not installed'}</span>{/if}
 					</dd>
 					<dt>Sandbox</dt><dd>{data.access.sandbox.label} <span class="small muted">({data.access.sandbox.reason})</span></dd>
 				</dl>
 				<div class="row">
-					<button class="primary" onclick={newChat}>▶ New chat</button>
+					<button onclick={newChat} disabled={!!noChat || !!data.access.blocked}>▶ New chat</button>
 					<a class="btn" href="/environments/{env.id}/edit">Edit</a>
 					<button class="danger" onclick={remove}>Delete</button>
 				</div>
+				{#if noChat}<div class="small muted">{noChat}</div>{/if}
 			</section>
+
+			{#key data.access.hash}<LaunchPanel envId={env.id} view={data.launch} blocked={!!data.access.blocked} />{/key}
 
 			<section class="box pad stack">
 				<div class="spread">
 					<h2>Test the sandbox</h2>
-					<button onclick={runProbe} disabled={probing}>{probing ? 'Running…' : 'Run checks'}</button>
+					<button onclick={runProbe} disabled={probing || !data.access.sandbox.canProbe || !!data.access.blocked}>{probing ? 'Running…' : 'Run checks'}</button>
 				</div>
 				<p class="small muted">
-					Runs a few harmless commands inside this sandbox and checks each one is allowed or blocked as configured.
+					{#if data.access.sandbox.canProbe}
+						Runs a few harmless commands inside this sandbox and checks each one is allowed or blocked as configured.
+						{#if data.access.sandbox.kind !== 'process'}The first time, this also builds the image, which can take a few minutes.{/if}
+					{:else}
+						Serebro cannot run single commands in {data.access.sandbox.label}. Launch it and try a few yourself.
+					{/if}
 				</p>
 				{#if probeError}<div class="error">{probeError}</div>{/if}
 				{#if probes}
@@ -96,8 +113,7 @@
 				{/if}
 			</section>
 
-			<!-- Policy files are sandbox-runtime files; nono environments have none. -->
-			{#if data.access.sandbox.id === 'srt'}{#key env.id}<PolicyEditor envId={env.id} />{/key}{/if}
+			{#if data.policyFiles}{#key env.id}<PolicyEditor envId={env.id} />{/key}{/if}
 
 			<section class="box">
 				<h2 class="pad">Chats</h2>

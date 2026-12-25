@@ -9,7 +9,7 @@ import { Schema } from 'effect';
 
 /** A record the request refers to does not exist. → 404 */
 export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {
-	entity: Schema.Literals(['Environment', 'Session']),
+	entity: Schema.Literals(['Environment', 'Session', 'Agent']),
 	id: Schema.String
 }) {
 	override get message() {
@@ -37,6 +37,9 @@ export class PolicyInvalid extends Schema.TaggedError<PolicyInvalid>()('PolicyIn
 export class SandboxBlocked extends Schema.TaggedError<SandboxBlocked>()('SandboxBlocked', {
 	message: Schema.String
 }) {}
+
+/** The file changed since it was shown, so the edit was not applied. → 409 */
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String }) {}
 
 /** Reading or writing a file failed (permissions, disk full, …). → 500 */
 export class FileSystemError extends Schema.TaggedError<FileSystemError>()('FileSystemError', {
@@ -87,4 +90,4 @@ export class AgentFailed extends Schema.TaggedError<AgentFailed>()('AgentFailed'
 	}
 }
 
-export type AppError = NotFound | InvalidInput | PolicyInvalid | SandboxBlocked | FileSystemError | StoreCorrupt;
+export type AppError = NotFound | InvalidInput | PolicyInvalid | SandboxBlocked | Conflict | FileSystemError | StoreCorrupt;

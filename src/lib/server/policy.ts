@@ -1,6 +1,8 @@
-// Turns an environment into (a) settings for its sandbox (sandbox-runtime or nono) and
-// (b) a plain-language access report. Both come from the same function so the UI can
-// never drift from what is enforced.
+// Turns an environment into (a) a plan for its sandbox and (b) a plain-language access report.
+// Both come from the same function so the UI can never drift from what is enforced.
+//
+// This file knows Serebro's rules. Everything about one particular sandbox is in its adapter
+// (sandboxes/), which gets the rules as a `SandboxSpec` and answers with a `SandboxPlan`.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,9 +11,11 @@ import { Effect } from 'effect';
 import type { AccessEntry, AccessReport, SandboxBackendId } from '#lib/types.ts';
 import { DATA_DIR } from './config.ts';
 import { FileSystemError, SandboxBlocked } from './errors.ts';
-import { getHarness, which, type HarnessDefinition } from './harnesses';
-import { compileNonoProfile, proxyHostPort } from './nono-policy.ts';
-import { BACKEND_LABEL, nonoPreflight, resolveBackend, type ResolvedBackend } from './sandbox-backends.ts';
+import { approvalFor, getHarness, which } from './harnesses.ts';
+import type { SandboxPlan, SandboxSpec } from './plugins/api.ts';
+import { getSandbox, resolveBackend, type ResolvedBackend } from './sandbox-backends.ts';
+import { proxyHostPort } from './sandboxes/nono-profile.ts';
+import { asList, entryPath, POLICY_FILE_NOTE } from './sandboxes/srt.ts';
 import type { StoredEnvironment } from './schemas.ts';
 import { Store } from './store.ts';
 import { expandHome, hashText, policyCandidates, resolvePolicyFile, workspacePath } from './policy-file.ts';
@@ -29,6 +33,9 @@ export const RECOMMENDED_DENY_READ = [
 	'~/.git-credentials',
 	'~/.config/gh'
 ];
+
+/** Files that usually hold keys inside a project. Pre-filled into new environments. */
+export const RECOMMENDED_DENY_WRITE = ['.env', '.env.local'];
 
 export const PACKAGE_MANAGER_DOMAINS = [
 	'registry.npmjs.org',
@@ -48,18 +55,15 @@ export const PACKAGE_MANAGER_DOMAINS = [
 
 export interface CompiledPolicy {
 	backend: SandboxBackendId;
-	/** srt settings or a nono profile, depending on `backend`. */
-	settings: Record<string, unknown>;
+	plan: SandboxPlan;
 	report: AccessReport;
-	/** Env vars to put in every sandboxed command (includes secret values; server only). */
+	/** Variables for every sandboxed command (includes secret values; server only). */
 	env: Record<string, string>;
-	tmpDir: string;
-	/** Folders to create before a run (nono can only grant paths that exist). */
+	/** Those that hold secrets, by name. */
+	secretNames: string[];
+	/** Folders on this machine to create before a run. */
 	createDirs: string[];
 }
-
-/** A missing path whose name has an extension (~/.claude.json) is a file, not a folder to create. */
-const looksLikeFile = (p: string) => /\.[A-Za-z0-9]+$/.test(path.basename(p).replace(/^\./, ''));
 
 function uniq(entries: AccessEntry[]): AccessEntry[] {
 	const seen = new Set<string>();
@@ -76,17 +80,12 @@ export function tmpDirFor(envId: string) {
 	return path.join(os.homedir(), '.cache', 'serebro', 'tmp', envId);
 }
 
-type FsEntry = string | { path: string; literal: true };
-
-const entryPath = (e: unknown) => (typeof e === 'string' ? e : (e as { path?: string })?.path ?? '');
-const asList = (v: unknown): FsEntry[] => (Array.isArray(v) ? (v as FsEntry[]) : []);
-
 /** The policy files Serebro may read. The agent can never create or change them. */
 function protectedPolicyFiles(env: StoredEnvironment): AccessEntry[] {
 	return policyCandidates(env).map((c) => ({
 		value: c.path,
 		source: 'runtime',
-		note: `Sandbox policy file (${c.source}) — the agent cannot change its own rules`
+		note: `${POLICY_FILE_NOTE} (${c.source}) — the agent cannot change its own rules`
 	}));
 }
 
@@ -117,49 +116,22 @@ export function canonicalPath(p: string): string {
 	}
 }
 
-const SYSTEM_GIT_CONFIG = ['/etc/gitconfig', '/opt/homebrew/etc/gitconfig', '/usr/local/etc/gitconfig'];
+const statKind: SandboxSpec['stat'] = (p) => {
+	const st = fs.statSync(p, { throwIfNoEntry: false });
+	return !st ? null : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other';
+};
 
-const isDir = (p: string) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+/** A name for the environment that every sandbox accepts. */
+export const sandboxName = (envId: string) => `serebro-${envId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
-/**
- * What an agent must be able to read to start at all under nono, where reads are an
- * allow-list: its own program files, the Node.js install it runs on, and the machine's
- * CA bundle when a corporate proxy is in use. Each grant is as narrow as it can be: a
- * program that does not sit in an install folder of its own is granted as a single file,
- * never as the folder around it (which could be ~/.local or ~/bin).
- */
-function nonoReadNeeds(harness: HarnessDefinition): AccessEntry[] {
-	const out: AccessEntry[] = [];
-	const add = (value: string, note: string) => out.push({ value, source: 'runtime', note });
-	const node = realpath(which('node') ?? process.execPath);
-	if (node) {
-		// <prefix>/bin/node with <prefix>/lib/node_modules next to it is a Node.js install folder.
-		const prefix = path.dirname(path.dirname(node));
-		const isPrefix = path.basename(path.dirname(node)) === 'bin' && isDir(path.join(prefix, 'lib', 'node_modules'));
-		if (isPrefix && path.dirname(prefix) !== prefix) add(prefix, 'Node.js install (agents run on it)');
-		else add(node, 'Node.js program');
-	}
-	const bin = which(harness.binary);
-	const real = bin && realpath(bin);
-	if (real) {
-		const dir = path.dirname(real);
-		// A program inside a "bin" folder shares it with unrelated files: grant only the program.
-		if (path.basename(dir) === 'bin' || dir === os.homedir() || path.dirname(dir) === dir) add(real, `${harness.label} program`);
-		else add(dir, `${harness.label} program files`);
-	}
-	// The machine-wide git settings. Without them git warns on every command and refuses to commit.
-	// (nono's git_config group covers the user's own files.)
-	for (const f of SYSTEM_GIT_CONFIG) if (fs.existsSync(f)) add(f, 'System git settings');
-	for (const k of ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_DIR']) {
-		const v = process.env[k];
-		if (v) add(v, `CA certificates from ${k}`);
-	}
-	return out;
-}
+/** Folder with an environment's generated files. The store creates it. */
+export const generatedDir = (envId: string) => path.join(DATA_DIR, 'sandboxes', envId);
+
+export const ENV_FILE = 'env.sh';
 
 /**
- * Pure: the same environment and secrets always give the same settings and report.
- * (It does look at the disk to find policy files and installed binaries.)
+ * Pure: the same environment and secrets always give the same plan and report.
+ * (It does look at the disk to find policy files, installed programs and missing paths.)
  */
 export function compilePolicy(
 	env: StoredEnvironment,
@@ -168,55 +140,57 @@ export function compilePolicy(
 	platform: NodeJS.Platform = os.platform()
 ): CompiledPolicy {
 	const harness = getHarness(env.harness);
+	const sandbox = getSandbox(backend.id);
 	const warnings: string[] = [];
-	const tmpDir = tmpDirFor(env.id);
-	const workspace = workspacePath(env);
-	const nono = backend.id === 'nono';
-	const resolved = resolvePolicyFile(env);
-	// Policy files are sandbox-runtime files. nono never reads them (see the check below).
-	const file = nono ? null : resolved.active;
-	const fromFile = !!file;
 	const blocks: string[] = [];
+	const workspace = workspacePath(env);
+	const usesHostHome = sandbox.capabilities.home.support !== 'no';
+	// Only a sandbox around a normal program sees this machine's temp folders.
+	const tmpDir = sandbox.kind === 'process' ? tmpDirFor(env.id) : null;
 	if (backend.unavailable) blocks.push(backend.unavailable);
 	if (backend.limited) warnings.push(backend.limited);
+
+	// ---- policy file ----
+	const file = sandbox.policyFiles ? resolvePolicyFile(env).active : null;
 	if (file && !file.validation.ok) {
 		blocks.push(`Policy file ${file.path} is invalid, so the sandbox will not start:\n${file.validation.errors.join('\n')}`);
 	}
-	if (nono && (env.policyFile?.mode ?? 'auto') !== 'off') {
+	if (!sandbox.policyFiles && (env.policyFile?.mode ?? 'auto') !== 'off') {
 		// Refusing (rather than ignoring the file) keeps two promises: rules are never silently
 		// replaced, and a file the agent plants in the workspace can never become the policy if
 		// this environment later runs on sandbox-runtime.
 		blocks.push(
-			'Policy files are sandbox-runtime files and nono cannot use them. Set "Policy file" to Off to run this environment with nono.'
+			`Policy files are sandbox-runtime files and ${sandbox.label} cannot use them. Set "Policy file" to Off to run this environment with ${sandbox.label}.`
 		);
 	}
 	const fileConfig: Record<string, any> = file?.validation.config ?? {};
-	const addAgent = fromFile ? env.policyFile?.addAgentNeeds !== false : true;
-	const src: AccessEntry['source'] = 'file';
+	const addAgent = file ? env.policyFile?.addAgentNeeds !== false : true;
 
-	// Agent and Serebro additions, the same in both modes.
-	const agentWrites = addAgent
-		? harness.writePaths.map((v): AccessEntry => ({ value: v, source: 'agent', note: `${harness.label} config and session files` }))
-		: [];
-	const runtimeWrites: AccessEntry[] = [{ value: tmpDir, source: 'runtime', note: 'Private temp folder (TMPDIR)' }];
+	// Agent and Serebro additions, the same with and without a file.
+	const agentWrites =
+		addAgent && usesHostHome
+			? harness.writePaths.map((v): AccessEntry => ({ value: v, source: 'agent', note: `${harness.label} config and session files` }))
+			: [];
+	const runtimeWrites: AccessEntry[] = tmpDir ? [{ value: tmpDir, source: 'runtime', note: 'Private temp folder (TMPDIR)' }] : [];
 	const runtimeDenyRead: AccessEntry[] = [{ value: DATA_DIR, source: 'runtime', note: 'Serebro data folder (holds your stored keys)' }];
 	const runtimeDenyWrite: AccessEntry[] = [
 		{ value: DATA_DIR, source: 'runtime', note: 'Serebro data folder' },
-		// With nono, policy files are never read, so there is nothing to protect.
-		...(nono ? [] : protectedPolicyFiles(env))
+		// A sandbox that never reads policy files has nothing to protect.
+		...(sandbox.policyFiles ? protectedPolicyFiles(env) : [])
 	];
+	const mode = file ? 'limited' : (env.network.mode ?? 'limited');
 	const agentDomains =
-		(fromFile ? addAgent : env.network.harnessDefaults)
+		mode === 'limited' && (file ? addAgent : env.network.harnessDefaults)
 			? harness.domains.map((v): AccessEntry => ({ value: v, source: 'agent', note: `${harness.label} model API` }))
 			: [];
 
 	// ---- filesystem + network: from the file, or from the form ----
 	let readWrite: AccessEntry[], denyRead: AccessEntry[], allowRead: AccessEntry[], denyWrite: AccessEntry[];
 	let allowed: AccessEntry[], denied: AccessEntry[], localBinding: boolean;
-	const fsIn = fileConfig.filesystem ?? {};
-	const netIn = fileConfig.network ?? {};
-	if (fromFile) {
-		const fromList = (v: unknown) => asList(v).map((e): AccessEntry => ({ value: entryPath(e), source: src }));
+	if (file) {
+		const fsIn = fileConfig.filesystem ?? {};
+		const netIn = fileConfig.network ?? {};
+		const fromList = (v: unknown) => asList(v).map((e): AccessEntry => ({ value: entryPath(e), source: 'file' }));
 		readWrite = uniq([...fromList(fsIn.allowWrite), ...agentWrites, ...runtimeWrites]);
 		denyRead = uniq([...fromList(fsIn.denyRead), ...runtimeDenyRead]);
 		allowRead = uniq(fromList(fsIn.allowRead));
@@ -228,38 +202,31 @@ export function compilePolicy(
 		if (!writable.some((w) => workspace === w || workspace.startsWith(w + path.sep)))
 			warnings.push('The policy file does not make the workspace writable (add "." to filesystem.allowWrite). The agent will not be able to edit files.');
 	} else {
-		readWrite = uniq([
-			{ value: workspace, source: 'workspace', note: 'Project folder' },
-			...env.filesystem.readWrite.map((v): AccessEntry => ({ value: v, source: 'you' })),
-			...agentWrites,
-			...runtimeWrites
-		]);
-		denyRead = uniq([
-			...env.filesystem.denyRead.map(
-				(v): AccessEntry => ({ value: v, source: RECOMMENDED_DENY_READ.includes(v) ? 'default' : 'you' })
-			),
-			...runtimeDenyRead
-		]);
-		allowRead = uniq(env.filesystem.allowRead.map((v): AccessEntry => ({ value: v, source: 'you' })));
-		denyWrite = uniq([...env.filesystem.denyWrite.map((v): AccessEntry => ({ value: v, source: 'you' })), ...runtimeDenyWrite]);
-		allowed = uniq([
-			...env.network.allowedDomains.map((v): AccessEntry => ({ value: v, source: 'you' })),
-			...agentDomains,
-			...(env.network.packageManagers
-				? PACKAGE_MANAGER_DOMAINS.map((v): AccessEntry => ({ value: v, source: 'packages' }))
-				: [])
-		]);
-		denied = uniq(env.network.deniedDomains.map((v): AccessEntry => ({ value: v, source: 'you' })));
+		const mine = (list: string[], defaults: string[] = []) => list.map((v): AccessEntry => ({ value: v, source: defaults.includes(v) ? 'default' : 'you' }));
+		readWrite = uniq([{ value: workspace, source: 'workspace', note: 'Project folder' }, ...mine(env.filesystem.readWrite), ...agentWrites, ...runtimeWrites]);
+		denyRead = uniq([...mine(env.filesystem.denyRead, RECOMMENDED_DENY_READ), ...runtimeDenyRead]);
+		allowRead = uniq(mine(env.filesystem.allowRead));
+		denyWrite = uniq([...mine(env.filesystem.denyWrite, RECOMMENDED_DENY_WRITE), ...runtimeDenyWrite]);
+		allowed =
+			mode === 'limited'
+				? uniq([
+						...mine(env.network.allowedDomains),
+						...agentDomains,
+						...(env.network.packageManagers ? PACKAGE_MANAGER_DOMAINS.map((v): AccessEntry => ({ value: v, source: 'packages' })) : [])
+					])
+				: [];
+		denied = mode === 'none' ? [] : uniq(mine(env.network.deniedDomains));
 		localBinding = env.network.allowLocalBinding;
 	}
-	if (env.harness === 'opencode') localBinding = true;
+	if (env.harness === 'opencode' && sandbox.chat) localBinding = true;
 
 	// ---- credentials (always from Serebro: keys do not belong in a policy file) ----
-	const childEnv: Record<string, string> = { ...harness.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir };
+	const plainEnv: Record<string, string> = { ...harness.env, ...(tmpDir ? { TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir } : {}) };
+	const childEnv: Record<string, string> = { ...plainEnv };
 	const direct: AccessEntry[] = [];
 	const masked: AccessEntry[] = [];
 	const missing: AccessEntry[] = [];
-	const maskedEnvVars: Array<Record<string, unknown>> = [];
+	const maskedSpec: SandboxSpec['credentials']['masked'] = [];
 	for (const c of env.credentials) {
 		const value = secrets[c.name];
 		if (!value) {
@@ -274,9 +241,9 @@ export function compilePolicy(
 				source: 'you',
 				note: `Agent sees a placeholder. Real value sent only to ${hosts.length ? hosts.join(', ') : 'allowed domains'}`
 			});
-			maskedEnvVars.push({ name: c.name, mode: 'mask', ...(hosts.length ? { injectHosts: hosts } : {}) });
+			maskedSpec.push({ name: c.name, hosts });
 			for (const h of hosts) {
-				if (!allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
+				if (mode === 'limited' && !allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
 			}
 		} else {
 			direct.push({ value: c.name, source: 'you', note: 'Agent can read the real value' });
@@ -284,139 +251,116 @@ export function compilePolicy(
 	}
 	for (const name of harness.credentialEnv) {
 		if (!env.credentials.some((c) => c.name === name)) {
-			missing.push({ value: name, source: 'agent', note: `${harness.label} usually needs this` });
+			missing.push({
+				value: name,
+				source: 'agent',
+				note: usesHostHome ? `${harness.label} needs this, or a login on this machine` : `${harness.label} needs this, or a login inside the sandbox`
+			});
 		}
 	}
-	const fileCreds = fileConfig.credentials ?? {};
-	const fileMaskedEnv = asList(fileCreds.envVars) as unknown as Array<{ name: string }>;
-	for (const v of fileMaskedEnv) masked.push({ value: v.name, source: 'file', note: 'Masked by the policy file' });
+	for (const v of asList(fileConfig.credentials?.envVars) as unknown as Array<{ name: string }>)
+		masked.push({ value: v.name, source: 'file', note: 'Masked by the policy file' });
 
 	// ---- warnings ----
 	if (!fs.existsSync(workspace)) warnings.push(`Workspace folder does not exist: ${workspace}`);
 	if (workspace === os.homedir() || workspace === path.parse(workspace).root)
 		warnings.push(`The workspace is ${workspace}, so the agent can write almost everywhere. Pick a project folder instead.`);
-	if (!which(harness.binary)) warnings.push(`${harness.label} is not installed (\`${harness.binary}\` not on PATH). Install: ${harness.installHint}`);
-	if (env.harness === 'opencode' && platform === 'linux' && !nono)
-		warnings.push('OpenCode needs host-to-sandbox networking, which the Linux sandbox does not provide yet.');
-	if (!agentDomains.length && harness.domains.length && !harness.domains.every((d) => allowed.some((a) => a.value === d)))
+	if (sandbox.kind === 'process' && !which(harness.binary))
+		warnings.push(`${harness.label} is not installed (\`${harness.binary}\` not on PATH). Install: ${harness.installHint}`);
+	if (mode === 'none') warnings.push(`The network is off, so ${harness.label} cannot reach its model. This only works with a model that runs inside the sandbox.`);
+	else if (mode === 'limited' && !agentDomains.length && harness.domains.length && !harness.domains.every((d) => allowed.some((a) => a.value === d)))
 		warnings.push(`Agent API domains are off. ${harness.label} cannot reach ${harness.domains.join(', ')} unless you add them.`);
 
-	// ---- sandbox-runtime settings ----
-	// Paths keep the file's original form (including { path, literal } entries); additions are appended.
-	const keepOrAdd = (orig: unknown, entries: AccessEntry[]): FsEntry[] => {
-		const out = fromFile ? [...asList(orig)] : [];
-		const have = new Set(out.map(entryPath));
-		for (const e of entries) if (!have.has(e.value)) out.push(e.value);
-		return out;
+	// ---- the sandbox's own settings ----
+	const model = env.model && env.model !== 'default' ? env.model : undefined;
+	const approval = approvalFor(harness, env.approval ?? 'auto');
+	if (approval !== (env.approval ?? 'auto'))
+		warnings.push(`${harness.label} has no such approval setting. From a terminal it will ${{ ask: 'ask before it acts', edits: 'edit freely and ask before running commands', auto: 'never ask' }[approval]}.`);
+	Object.assign(plainEnv, harness.launchEnv?.({ model, approval }));
+	const absolute = (p: string) => path.resolve(workspace, expandHome(p));
+	const spec: SandboxSpec = {
+		name: sandboxName(env.id),
+		platform,
+		workspace,
+		home: os.homedir(),
+		tmpDir: tmpDir ?? os.tmpdir(),
+		dir: generatedDir(env.id),
+		envFile: path.join(generatedDir(env.id), ENV_FILE),
+		files: { readWrite, denyRead, allowRead, denyWrite },
+		network: { mode, allowed: allowed.map((e) => e.value), denied: denied.map((e) => e.value), localPorts: localBinding },
+		credentials: { direct: direct.map((e) => e.value), masked: maskedSpec },
+		env: plainEnv,
+		harness,
+		argv: [harness.binary, ...harness.args({ model, approval })],
+		options: Object.fromEntries((sandbox.options ?? []).map((o) => [o.id, env.sandboxOptions?.[o.id] || o.default])),
+		...(file ? { policyFile: fileConfig } : {}),
+		upstreamProxy: proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
+		resolve: (p) => canonicalPath(absolute(p)),
+		locate: (p) => path.join(canonicalPath(path.dirname(absolute(p))), path.basename(absolute(p))),
+		stat: statKind,
+		which
 	};
-	const denyWriteOut = keepOrAdd(fsIn.denyWrite, denyWrite).map((e) =>
-		typeof e === 'string' && runtimeDenyWrite.some((r) => r.value === e && r.note?.startsWith('Sandbox policy file'))
-			? { path: e, literal: true as const }
-			: e
-	);
-	const tlsNeeded = maskedEnvVars.length > 0;
-	const { network: _n, filesystem: _f, credentials: _c, ...otherFileKeys } = fileConfig;
-	const srtSettings = (): Record<string, unknown> => ({
-		...otherFileKeys,
-		network: {
-			...netIn,
-			allowedDomains: keepOrAdd(netIn.allowedDomains, allowed),
-			deniedDomains: keepOrAdd(netIn.deniedDomains, denied),
-			allowLocalBinding: localBinding,
-			...(tlsNeeded && !netIn.tlsTerminate ? { tlsTerminate: {} } : {})
-		},
-		filesystem: {
-			...fsIn,
-			denyRead: keepOrAdd(fsIn.denyRead, denyRead),
-			allowRead: keepOrAdd(fsIn.allowRead, allowRead),
-			allowWrite: keepOrAdd(fsIn.allowWrite, readWrite),
-			denyWrite: denyWriteOut
-		},
-		...(tlsNeeded || fileMaskedEnv.length
-			? { credentials: { ...fileCreds, envVars: [...fileMaskedEnv, ...maskedEnvVars] } }
-			: {})
-	});
-
-	// ---- nono profile ----
-	const readOnly: AccessEntry[] = nono ? uniq(nonoReadNeeds(harness)) : [];
-	let settings: Record<string, unknown>;
-	if (nono) {
-		const toAbs = (p: string) => canonicalPath(path.resolve(workspace, expandHome(p)));
-		const proxy = proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy);
-		if (proxy.hasCredentials)
-			warnings.push('This machine\'s proxy needs a username and password, which nono cannot pass on. Allowed domains may be unreachable.');
-		const compiled = compileNonoProfile({
-			name: `serebro-${env.id}`,
-			platform,
-			readWrite: readWrite.map((e) => e.value),
-			readOnly: readOnly.map((e) => e.value),
-			denyRead,
-			denyWrite,
-			allowRead: allowRead.map((e) => e.value),
-			allowedDomains: allowed.map((e) => e.value),
-			deniedDomains: denied.map((e) => e.value),
-			localBinding,
-			upstreamProxy: proxy.hostPort,
-			maskedCredentials: masked.map((e) => e.value),
-			resolve: toAbs,
-			isFile: (p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false
-		});
-		settings = compiled.profile;
-		if (compiled.unenforceable.length)
-			blocks.push(
-				`nono cannot enforce ${compiled.unenforceable.length === 1 ? 'this rule' : 'these rules'}, so the sandbox will not start:\n${compiled.unenforceable.join('\n')}\nRemove the rule, or switch the environment to sandbox-runtime. A rule about the Serebro data folder cannot be removed: move that folder with SEREBRO_DATA_DIR, or pick another workspace.`
-			);
-		// nono can only grant paths that exist. Serebro creates the agent's folders before a run, nothing else.
-		const absent = readWrite
-			.filter((e) => e.source === 'you' || e.source === 'workspace')
-			.map((e) => e.value)
-			.filter((v) => !fs.existsSync(toAbs(v)));
-		if (absent.length)
-			warnings.push(
-				`${absent.join(', ')} ${absent.length === 1 ? 'does' : 'do'} not exist. nono can only grant paths that exist, so the agent will not be able to create ${absent.length === 1 ? 'it' : 'them'}.`
-			);
-		const missing = agentWrites.map((e) => e.value).filter((v) => looksLikeFile(v) && !fs.existsSync(toAbs(v)));
-		if (missing.length)
-			warnings.push(
-				`${missing.join(', ')} ${missing.length === 1 ? 'does' : 'do'} not exist yet, and nono cannot let the agent create ${missing.length === 1 ? 'it' : 'them'}. Run ${harness.label} once outside Serebro first.`
-			);
-	} else {
-		settings = srtSettings();
+	let plan: SandboxPlan;
+	try {
+		plan = sandbox.compile(spec);
+	} catch (e) {
+		// A plugin's mistake must not take a page down, and must never let the environment start.
+		plan = { settings: null, files: [], unenforceable: [], blocks: [`The ${sandbox.label} adapter failed: ${e instanceof Error ? e.message : String(e)}`], filesNote: '', launch: { run: 'false' } };
 	}
+	if (plan.blocks) blocks.push(...plan.blocks);
+	if (plan.warnings) warnings.push(...plan.warnings);
+	if (plan.unenforceable.length) {
+		const one = plan.unenforceable.length === 1;
+		const aboutData = plan.unenforceable.some((u) => u.includes(DATA_DIR));
+		blocks.push(
+			`${sandbox.label} cannot enforce ${one ? 'this rule' : 'these rules'}, so the sandbox will not start:\n${plan.unenforceable.join('\n')}\nChange the ${one ? 'rule' : 'rules'}, or pick another sandbox.${aboutData ? ' A rule about the Serebro data folder cannot be removed: move that folder with SEREBRO_DATA_DIR, or pick another workspace.' : ''}`
+		);
+	}
+	const kept = (list: AccessEntry[]) => (plan.dropped?.length ? list.filter((e) => !plan.dropped!.includes(e.value)) : list);
 	const blocked = blocks.length ? blocks.join('\n\n') : null;
+	const { network: _n, filesystem: _f, credentials: _c, ...otherFileKeys } = fileConfig;
 
 	const report: AccessReport = {
-		sandbox: { id: backend.id, label: backend.label, reason: backend.reason },
+		sandbox: {
+			id: backend.id,
+			label: backend.label,
+			reason: backend.reason,
+			kind: sandbox.kind,
+			usesHostHome,
+			settingsLabel: sandbox.settingsLabel,
+			chat: !!sandbox.chat && !!plan.exec,
+			canProbe: !!plan.exec
+		},
 		filesystem: {
-			readWrite,
-			readOnly,
-			readOnlyNote: nono
-				? 'Apart from these paths the agent can read only system folders (programs, libraries, certificates); the contents of your home folder and the rest of this machine are hidden, and writing, deleting or renaming anywhere else is blocked. nono does not hide other running programs (their names and command lines are visible, and their environment too when Serebro runs as root), and it does not stop permission changes (chmod) on files you own.'
-				: 'Everything else on this machine is read-only, except the paths listed under "Cannot read". Writes anywhere else are blocked.',
+			readWrite: uniq([...kept(readWrite), ...(plan.readWrite ?? [])]),
+			readOnly: uniq(plan.readOnly ?? []),
+			readOnlyNote: plan.filesNote,
 			denyRead,
-			allowRead,
-			denyWrite
+			allowRead: kept(allowRead),
+			denyWrite: uniq([...kept(denyWrite), ...(plan.denyWrite ?? [])])
 		},
 		network: {
+			mode,
 			allowed,
 			denied,
 			localBinding,
-			note: 'All other network destinations are blocked. Traffic goes through a filtering proxy.'
+			note: plan.networkNote ?? (mode === 'limited' ? 'All other network destinations are blocked.' : '')
 		},
 		credentials: { direct, masked, missing },
-		policy: file
-			? { source: file.source, path: file.path, otherKeys: Object.keys(otherFileKeys) }
-			: { source: 'form', otherKeys: [] },
-		hash: hashText(backend.id + JSON.stringify(settings) + (blocked ?? '')),
+		policy: file ? { source: file.source, path: file.path, otherKeys: Object.keys(otherFileKeys) } : { source: 'form', otherKeys: [] },
+		hash: hashText(backend.id + JSON.stringify([plan.settings, plan.exec, plan.launch]) + (blocked ?? '')),
 		blocked,
-		rawSettings: settings,
+		rawSettings: plan.settings,
 		warnings
 	};
-
-	const createDirs = nono
-		? agentWrites.map((e) => path.resolve(workspace, expandHome(e.value))).filter((p) => !looksLikeFile(p))
-		: [];
-	return { backend: backend.id, settings, report, env: childEnv, tmpDir, createDirs };
+	return {
+		backend: backend.id,
+		plan,
+		report,
+		env: { ...plainEnv, ...childEnv },
+		secretNames: [...direct, ...masked.filter((m) => m.source !== 'file')].map((e) => e.value),
+		createDirs: [...(tmpDir ? [tmpDir] : []), ...(plan.createDirs ?? [])]
+	};
 }
 
 /** Policy files are sandbox-runtime files, so a starter is always written in srt's terms. */
@@ -448,25 +392,25 @@ export function starterPolicy(env: StoredEnvironment): string {
 }
 
 /**
- * Add nono's own verdict to a compiled policy. Serebro's checks come first; when they pass,
- * nono is asked to start an empty sandbox with the profile (its protected folders, kernel
- * support and so on are things only it knows). A refusal blocks the environment.
+ * Add the sandbox's own verdict to a compiled policy. Serebro's checks come first; when they
+ * pass, a sandbox that can be asked is asked to start with these settings (its protected
+ * folders, kernel support and so on are things only it knows). A refusal blocks the environment.
  */
 export const checkWithSandbox = Effect.fn('checkWithSandbox')(function* (compiled: CompiledPolicy) {
-	if (compiled.backend !== 'nono' || compiled.report.blocked) return compiled;
-	const refused = yield* nonoPreflight(compiled.settings);
+	const { preflight } = getSandbox(compiled.backend);
+	if (!preflight || compiled.report.blocked) return compiled;
+	const refused = yield* Effect.promise(() => preflight(compiled.plan).catch((e) => `The check failed: ${e instanceof Error ? e.message : String(e)}`));
 	return refused ? withRefusal(compiled, refused) : compiled;
 });
 
 /** Pure: the compiled policy, blocked with the sandbox's own reason. */
 export function withRefusal(compiled: CompiledPolicy, refused: string): CompiledPolicy {
-	const blocked = `${BACKEND_LABEL[compiled.backend]} refuses this environment, so the sandbox will not start:\n${refused}`;
+	const blocked = `${compiled.report.sandbox.label} refuses this environment, so the sandbox will not start:\n${refused}`;
 	return { ...compiled, report: { ...compiled.report, blocked, hash: hashText(compiled.report.hash + blocked) } };
 }
 
 /** Compile an environment's policy, including the sandbox's own check. */
-export const compileChecked = (env: StoredEnvironment, secrets: Record<string, string>) =>
-	checkWithSandbox(compilePolicy(env, secrets));
+export const compileChecked = (env: StoredEnvironment, secrets: Record<string, string>) => checkWithSandbox(compilePolicy(env, secrets));
 
 /** Load the environment's secrets and compile its policy. */
 export const compileFor = (env: StoredEnvironment) =>
@@ -476,45 +420,21 @@ export const compileFor = (env: StoredEnvironment) =>
 	});
 
 /**
- * Compile the policy, refuse to continue if it is blocked, and write the sandbox's settings
- * file. Returns the compiled policy and the settings file path.
+ * Compile the policy, refuse to continue if it is blocked, and write the sandbox's files.
+ * Returns the compiled policy and the folder with the files.
  */
 export const prepareSandbox = Effect.fn('prepareSandbox')(function* (env: StoredEnvironment) {
 	const store = yield* Store;
 	const compiled = yield* compileFor(env);
 	if (compiled.report.blocked) return yield* new SandboxBlocked({ message: compiled.report.blocked });
-	const sandboxDir = yield* store.sandboxDir(env.id);
-	const settingsFile = path.join(sandboxDir, compiled.backend === 'nono' ? 'nono-profile.json' : 'srt-settings.json');
-	// nono writes a small record per command. Keep them with the environment, and only the recent ones.
-	const stateDir = compiled.backend === 'nono' ? path.join(sandboxDir, 'nono-state') : undefined;
-	if (stateDir) yield* Effect.sync(() => pruneOlderThan(path.join(stateDir, 'nono', 'sessions'), 24 * 60 * 60 * 1000));
-	yield* Effect.tryPromise({
-		try: () => fs.promises.writeFile(settingsFile, JSON.stringify(compiled.settings, null, 2), { mode: 0o600 }),
-		catch: (cause) => new FileSystemError({ op: 'write', path: settingsFile, cause })
-	});
-	// sandbox-runtime always allows writes to /tmp/claude but only binds it if it exists.
-	const dirs: Array<readonly [string, number | undefined]> = [
-		[compiled.tmpDir, 0o700],
-		...(compiled.backend === 'srt' ? [['/tmp/claude', undefined] as const] : []),
-		...compiled.createDirs.map((d) => [d, 0o700] as const)
-	];
-	for (const [dir, mode] of dirs) {
-		yield* Effect.tryPromise({
-			try: () => fs.promises.mkdir(dir, { recursive: true, mode }),
-			catch: (cause) => new FileSystemError({ op: 'mkdir', path: dir, cause })
-		});
+	const dir = yield* store.sandboxDir(env.id);
+	const step = <A>(op: 'write' | 'mkdir', at: string, run: () => Promise<A>) =>
+		Effect.tryPromise({ try: run, catch: (cause) => new FileSystemError({ op, path: at, cause }) });
+	for (const f of compiled.plan.files) {
+		const at = path.join(dir, path.basename(f.name));
+		yield* step('write', at, () => fs.promises.writeFile(at, f.content, { mode: 0o600 }));
 	}
-	return { compiled, settingsFile, stateDir };
+	for (const d of compiled.createDirs) yield* step('mkdir', d, () => fs.promises.mkdir(d, { recursive: true, ...(d.startsWith('/tmp/') ? {} : { mode: 0o700 }) }));
+	yield* Effect.sync(() => getSandbox(compiled.backend).beforeRun?.(dir));
+	return { compiled, dir };
 });
-
-/** Best effort: delete files in `dir` last changed more than `ms` ago. */
-function pruneOlderThan(dir: string, ms: number) {
-	try {
-		for (const name of fs.readdirSync(dir)) {
-			const file = path.join(dir, name);
-			if (Date.now() - fs.statSync(file).mtimeMs > ms) fs.rmSync(file, { recursive: true, force: true });
-		}
-	} catch {
-		// Nothing recorded yet.
-	}
-}

@@ -1,0 +1,264 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compilePolicy } from '../policy.ts';
+import type { StoredEnvironment } from '../schemas.ts';
+import { getSandbox, type ResolvedBackend } from '../sandbox-backends.ts';
+import { SANDBOXES } from './index.ts';
+
+let root: string;
+let ws: string;
+beforeAll(() => {
+	root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'serebro-adapters-')));
+	ws = path.join(root, 'my app');
+	fs.mkdirSync(path.join(ws, '.git', 'hooks'), { recursive: true });
+	fs.mkdirSync(path.join(ws, 'private', 'open'), { recursive: true });
+	fs.writeFileSync(path.join(ws, '.env'), 'SECRET=1');
+	fs.writeFileSync(path.join(ws, 'secret.txt'), 'x');
+	fs.mkdirSync(path.join(root, 'lib'));
+	fs.symlinkSync(path.join(root, 'lib'), path.join(ws, 'link'));
+});
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+type Over = Omit<Partial<StoredEnvironment>, 'filesystem' | 'network'> & {
+	filesystem?: Partial<StoredEnvironment['filesystem']>;
+	network?: Partial<StoredEnvironment['network']>;
+};
+const env = (over: Over = {}): StoredEnvironment => ({
+	id: 'E1',
+	name: 'Demo',
+	workspace: ws,
+	harness: 'claude-code',
+	model: 'default',
+	sandbox: 'auto',
+	sandboxOptions: {},
+	approval: 'auto',
+	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
+	credentials: [],
+	createdAt: '',
+	updatedAt: '',
+	...over,
+	filesystem: { readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
+	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false, ...over.network }
+});
+const on = (id: string): ResolvedBackend => ({ id, label: getSandbox(id).label, reason: 'test', unavailable: null });
+const compile = (id: string, over?: Over, secrets: Record<string, string> = {}, platform: NodeJS.Platform = 'linux') => compilePolicy(env(over), secrets, on(id), platform);
+const open = { network: { mode: 'open' as const } };
+const key = (mode: 'direct' | 'masked', injectHosts: string[] = []) => ({ credentials: [{ name: 'ANTHROPIC_API_KEY', mode, injectHosts }] });
+const SECRET = { ANTHROPIC_API_KEY: 'sk-very-secret' };
+
+describe('every sandbox', () => {
+	for (const s of SANDBOXES) {
+		it(`${s.id}: never writes a secret value into its plan`, () => {
+			for (const mode of ['direct', 'masked'] as const) {
+				const c = compile(s.id, { ...key(mode, ['api.anthropic.com']) }, SECRET);
+				expect(JSON.stringify([c.plan, c.report])).not.toContain('sk-very-secret');
+			}
+		});
+
+		it(`${s.id}: blocks, rather than ignores, what it says it cannot do`, () => {
+			const { capabilities: can } = s;
+			if (can.domains.support === 'no') expect(compile(s.id).report.blocked).toMatch(/cannot be limited/);
+			if (can.masking.support === 'no') expect(compile(s.id, { ...open, ...key('masked') }, SECRET).report.blocked).toMatch(/ANTHROPIC_API_KEY cannot be masked/);
+			if (can.hide.support === 'no') expect(compile(s.id, { filesystem: { denyRead: ['secret.txt'] } }).report.blocked).toMatch(/secret\.txt" cannot be hidden/);
+			if (can.protect.support === 'no') expect(compile(s.id, { filesystem: { denyWrite: ['secret.txt'] } }).report.blocked).toMatch(/secret\.txt" cannot be (made )?read-only/);
+			if (can.offline.support === 'no') expect(compile(s.id, { network: { mode: 'none' } }).report.blocked).toMatch(/cannot be turned off/);
+		});
+
+		it(`${s.id}: gives the same plan for the same input`, () => {
+			expect(compile(s.id).report.hash).toBe(compile(s.id).report.hash);
+		});
+	}
+});
+
+describe('Docker', () => {
+	const args = (over?: Over, secrets?: Record<string, string>) => compile('docker', over, secrets).plan.launch.run;
+
+	it('mounts the project at its own path, drops privileges and starts the agent', () => {
+		const c = compile('docker', open);
+		expect(c.report.blocked).toBeNull();
+		expect(c.plan.launch.run).toContain(`--mount 'type=bind,source=${ws},target=${ws}'`);
+		expect(c.plan.launch.run).toContain('--cap-drop ALL');
+		expect(c.plan.launch.run).toMatch(/ claude --permission-mode bypassPermissions$/);
+		expect(c.plan.files[0].content).toContain('npm install -g @anthropic-ai/claude-code');
+	});
+
+	it('hides and protects paths inside the project, after mounting it', () => {
+		const run = args({ ...open, filesystem: { denyRead: ['private', 'secret.txt'], allowRead: ['private/open'], denyWrite: ['.env'] } });
+		const at = (s: string) => {
+			expect(run).toContain(s);
+			return run.indexOf(s);
+		};
+		const project = at(`source=${ws},target=${ws}'`);
+		const hidden = at(`--tmpfs '${ws}/private'`);
+		const reopened = at(`target=${ws}/private/open,readonly`);
+		expect(project).toBeLessThan(hidden);
+		expect(hidden).toBeLessThan(reopened);
+		at(`/empty,target=${ws}/secret.txt,readonly`);
+		at(`source=${ws}/.env,target=${ws}/.env,readonly`);
+	});
+
+	it('protects git hooks, which would run outside the sandbox, and says so', () => {
+		const c = compile('docker', open);
+		expect(c.plan.launch.run).toContain(`target=${ws}/.git/hooks,readonly`);
+		expect(c.report.filesystem.denyWrite.map((e) => e.value)).toContain(`${ws}/.git/hooks`);
+	});
+
+	it('keeps the folders above a protected path in place, so the rule cannot be moved aside', () => {
+		fs.mkdirSync(path.join(ws, 'a/b'), { recursive: true });
+		fs.writeFileSync(path.join(ws, 'a/b/key'), 'x');
+		const run = args({ ...open, filesystem: { denyWrite: ['a/b/key'] } });
+		for (const p of ['.git', 'a', 'a/b']) expect(run).toContain(`source=${ws}/${p},target=${ws}/${p}'`);
+		expect(run).toContain(`source=${ws}/a/b/key,target=${ws}/a/b/key,readonly`);
+	});
+
+	it('passes keys by name', () => {
+		expect(args({ ...open, ...key('direct') }, SECRET)).toContain('--env ANTHROPIC_API_KEY ');
+	});
+
+	it('turns the network off, and treats an empty domain list as off', () => {
+		expect(args({ network: { mode: 'none' } })).toContain('--network none');
+		expect(args({ network: { mode: 'limited', harnessDefaults: false } })).toContain('--network none');
+		expect(args(open)).not.toContain('--network');
+	});
+
+	it('cannot block single domains', () => {
+		expect(compile('docker', { network: { mode: 'open', deniedDomains: ['evil.example'] } }).report.blocked).toMatch(/evil\.example cannot be blocked/);
+	});
+
+	it('refuses to protect a file that is not there, but lets go of a suggested one, visibly', () => {
+		expect(compile('docker', { ...open, filesystem: { denyWrite: ['config.local'] } }).report.blocked).toMatch(/"config\.local" cannot be protected/);
+		const c = compile('docker', { ...open, filesystem: { denyWrite: ['.env.local'] } });
+		expect(c.report.blocked).toBeNull();
+		expect(c.report.filesystem.denyWrite.map((e) => e.value)).not.toContain('.env.local');
+		expect(c.report.warnings.join('\n')).toMatch(/\.env\.local does not exist, so there is nothing to protect/);
+		expect(c.plan.mustBeMissing).toEqual([`${ws}/.env.local`]);
+	});
+
+	it('leaves out a folder that does not exist instead of claiming it', () => {
+		const c = compile('docker', { ...open, filesystem: { readWrite: [`${root}/typo`] } });
+		expect(c.report.filesystem.readWrite.map((e) => e.value)).not.toContain(`${root}/typo`);
+		expect(c.report.warnings.join('\n')).toMatch(/typo does not exist/);
+	});
+
+	it('will not call a link read-only when the link itself can be replaced', () => {
+		expect(compile('docker', { ...open, filesystem: { denyWrite: ['link'] } }).report.blocked).toMatch(/it is a link/);
+	});
+
+	it('refuses paths that would change the meaning of a mount', () => {
+		const odd = path.join(root, 'a,readonly=false');
+		fs.mkdirSync(odd, { recursive: true });
+		expect(compile('docker', { ...open, workspace: odd }).report.blocked).toMatch(/cannot take in a path/);
+	});
+
+	it('uses your image and options', () => {
+		const run = args({ ...open, sandboxOptions: { image: 'me/agent:1', runtime: 'runsc', ports: '3000, 8080:80' } });
+		expect(run).toContain('--runtime runsc');
+		expect(run).toContain('--publish 127.0.0.1:3000:3000 --publish 127.0.0.1:8080:80');
+		expect(run).toContain(' me/agent:1 claude');
+		expect(compile('docker', { ...open, sandboxOptions: { image: 'me/agent:1' } }).plan.launch.setup).toEqual([]);
+		expect(compile('docker', { ...open, sandboxOptions: { ports: '0.0.0.0:80' } }).report.blocked).toMatch(/Published ports must look like/);
+	});
+
+	it('asks for an image when it has no recipe for the agent', () => {
+		expect(compile('docker', { ...open, harness: 'goose' }).report.blocked).toMatch(/no recipe for an image with goose/);
+	});
+});
+
+describe('microsandbox', () => {
+	it('limits websites and masks keys in its own terms', () => {
+		const c = compile('microsandbox', key('masked'), SECRET);
+		expect(c.report.blocked).toBeNull();
+		const file = c.plan.files[0].content;
+		expect(file).toMatch(/allow:\n\s+- api\.anthropic\.com/);
+		expect(file).toMatch(/tls:\n\s+enabled: true/);
+		expect(file).toMatch(/ANTHROPIC_API_KEY:\n\s+value:\n\s+env: ANTHROPIC_API_KEY/);
+	});
+
+	it('reads its own file back', () => {
+		const c = compile('microsandbox', key('masked'), SECRET);
+		expect(getSandbox('microsandbox').import!.parse(c.plan.files[0].content)).toMatchObject({
+			filesystem: { readWrite: [ws] },
+			network: { mode: 'limited', allowedDomains: ['api.anthropic.com'] },
+			credentials: [{ name: 'ANTHROPIC_API_KEY', mode: 'masked', injectHosts: ['api.anthropic.com'] }]
+		});
+	});
+});
+
+describe('Docker Sandboxes', () => {
+	it('will not promise a website limit the machine-wide policy may undo', () => {
+		expect(compile('sbx').report.blocked).toMatch(/sbx policy init deny-all/);
+		const c = compile('sbx', { sandboxOptions: { globalDeny: 'true' } });
+		expect(c.report.blocked).toBeNull();
+		expect(c.plan.launch.setup?.map((s) => s.command)).toContain('sbx policy allow network --sandbox serebro-e1 api.anthropic.com');
+	});
+
+	it('says which agents it lacks', () => {
+		expect(compile('sbx', { ...open, harness: 'pi' }).report.blocked).toMatch(/does not include Pi/);
+	});
+});
+
+describe('brig', () => {
+	it('attaches a policy and takes the key past its own guard', () => {
+		const c = compile('brig', key('direct'), SECRET);
+		expect(c.report.blocked).toBeNull();
+		expect(c.plan.files[0].content).toMatch(/default: deny\n\s+allow:\n\s+- host: api\.anthropic\.com/);
+		expect(c.plan.launch.run).toMatch(/BRIG_FORWARD_ENV='?ANTHROPIC_API_KEY.* BRIG_ALLOW_DENIED=1 brig run claude-code@serebro-e1/);
+	});
+
+	it('shares only the project, and says so', () => {
+		const c = compile('brig', { filesystem: { readWrite: [path.join(root, 'lib')] } });
+		expect(c.report.filesystem.readWrite.map((e) => e.value)).toEqual([ws]);
+		expect(c.report.warnings.join('\n')).toMatch(/lib is not shared/);
+	});
+});
+
+describe('asb', () => {
+	it('will not claim to hide a login it always shares', () => {
+		const config = path.join(os.homedir(), '.config');
+		const probe = path.join(config, `serebro-test-${process.pid}`);
+		fs.mkdirSync(probe, { recursive: true });
+		try {
+			expect(compile('asb', { ...open, filesystem: { denyRead: [probe] } }).report.blocked).toMatch(/asb always shares/);
+		} finally {
+			fs.rmSync(probe, { recursive: true });
+		}
+	});
+});
+
+describe('importing', () => {
+	const read = (id: string, text: string) => getSandbox(id).import!.parse(text);
+
+	it('reads each format, and lists what it leaves behind', () => {
+		expect(read('srt', JSON.stringify({ filesystem: { allowWrite: ['.', '~/x'], denyRead: ['~/.ssh'], denyWrite: [] }, network: { allowedDomains: ['a.com'], deniedDomains: [] }, ignoreViolations: {} }))).toMatchObject({
+			filesystem: { readWrite: ['~/x'], denyRead: ['~/.ssh'] },
+			network: { mode: 'limited', allowedDomains: ['a.com'] },
+			ignored: ['ignoreViolations']
+		});
+		expect(read('nono', '{"filesystem":{"allow":["~/p","/dev/pts"],"deny":["~/.ssh"]},"network":{"block":true},"hooks":{}}')).toMatchObject({
+			filesystem: { readWrite: ['~/p'], denyRead: ['~/.ssh'] },
+			network: { mode: 'none' },
+			ignored: ['hooks']
+		});
+		expect(read('brig', 'apiVersion: brig.sh/v1alpha1\nkind: Policy\nspec:\n  egress:\n    default: deny\n    allow:\n      - host: "*.a.com"\n      - cidr: 10.0.0.0/8\n')).toMatchObject({
+			network: { mode: 'limited', allowedDomains: ['*.a.com'] },
+			ignored: ['egress 10.0.0.0/8']
+		});
+		expect(read('openshell', 'version: 1\nfilesystem_policy: {read_only: [/usr, /data], read_write: [/tmp]}\nnetwork_policies:\n  x:\n    endpoints: [{host: a.com, port: 443, access: read-only}]\n    binaries: [{path: /usr/bin/gh}]\n')).toMatchObject({
+			filesystem: { allowRead: ['/data'], readWrite: [] },
+			network: { allowedDomains: ['a.com'] },
+			ignored: ['network_policies.x.endpoints.access', 'network_policies.x.binaries']
+		});
+		expect(read('vercel', '{"allow":{"a.com":[],"b.com":[{"transform":[]}]}}')).toMatchObject({ network: { mode: 'limited', allowedDomains: ['a.com', 'b.com'] }, ignored: ['rules for b.com'] });
+		expect(read('vercel', '"allow-all"').network.mode).toBe('open');
+	});
+
+	it('round-trips every sandbox that can both write and read its settings', () => {
+		for (const id of ['srt', 'nono', 'brig', 'openshell']) {
+			const c = compile(id, { network: { allowedDomains: ['docs.example.com'] } });
+			expect(c.report.blocked, id).toBeNull();
+			expect(getSandbox(id).import!.parse(c.plan.files[0].content).network, id).toMatchObject({ mode: 'limited', allowedDomains: ['docs.example.com', 'api.anthropic.com'] });
+		}
+	});
+});

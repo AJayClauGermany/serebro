@@ -11,8 +11,8 @@
 // A rule nono cannot enforce is never dropped: it is returned in `unenforceable`, and
 // the environment is blocked until the rule or the sandbox is changed.
 
-import path from 'node:path';
 import type { AccessEntry } from '#lib/types.ts';
+import { isInside, nameOf as what } from './mounts.ts';
 
 export interface NonoPolicyInput {
 	name: string;
@@ -53,9 +53,6 @@ export interface NonoPolicy {
 const LINUX_DEVICE_FILES = ['/dev/null', '/dev/zero', '/dev/full', '/dev/tty'];
 const LINUX_DEVICE_DIRS = ['/dev/pts', '/dev/fd', '/proc/self/fd'];
 
-export const isInside = (child: string, parent: string) =>
-	child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
-
 const uniq = (list: string[]) => [...new Set(list)];
 
 export function compileNonoProfile(input: NonoPolicyInput): NonoPolicy {
@@ -69,8 +66,6 @@ export function compileNonoProfile(input: NonoPolicyInput): NonoPolicy {
 	const granted = [...readWrite, ...readOnly, ...allowRead];
 
 	// ---- cannot read ----
-	// A rule Serebro added itself (its data folder) cannot be removed by the user: say what it is and what to move.
-	const what = (e: AccessEntry) => (e.source === 'runtime' && e.note ? `${e.note} (${e.value})` : `"${e.value}"`);
 	const deny: string[] = [];
 	for (const e of input.denyRead) {
 		const p = resolve(e.value);

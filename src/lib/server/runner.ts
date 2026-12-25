@@ -14,9 +14,10 @@ import { getHarness, which } from './harnesses.ts';
 import { AgentFailed, AgentTimedOut, SandboxBlocked } from './errors.ts';
 import { prepareSandbox } from './policy.ts';
 import { projectPolicyPath, workspacePath } from './policy-file.ts';
+import { getSandbox } from './sandbox-backends.ts';
 import type { StoredEnvironment } from './schemas.ts';
 import { Store } from './store.ts';
-import { shellQuote, wrapCommand } from './sandbox-backends.ts';
+import { shellQuote } from './shell.ts';
 import { localSandbox, proxyEnv } from './sandbox-provider.ts';
 
 /**
@@ -32,7 +33,12 @@ export const runAgent = Effect.fn('runAgent')(function* (opts: {
 	const { env, session, messages, signal } = opts;
 	const store = yield* Store;
 	const harness = getHarness(session.harness);
-	const { compiled, settingsFile, stateDir } = yield* prepareSandbox(env);
+	const agent = harness.chat;
+	if (!agent) return yield* new SandboxBlocked({ message: `Serebro cannot chat with ${harness.label} in the browser. Start it from a terminal: see "Launch" on the environment page.` });
+	const { compiled } = yield* prepareSandbox(env);
+	const { exec } = compiled.plan;
+	if (!compiled.report.sandbox.chat || !exec)
+		return yield* new SandboxBlocked({ message: `Chats in the browser do not work with ${compiled.report.sandbox.label}. Start the agent from a terminal: see "Launch" on the environment page.` });
 	yield* Effect.annotateCurrentSpan({ environment: env.id, session: session.id, harness: harness.id });
 
 	const sandbox = defineSandbox({
@@ -40,8 +46,7 @@ export const runAgent = Effect.fn('runAgent')(function* (opts: {
 		provider: localSandbox({
 			backend: compiled.backend,
 			workspace: workspacePath(env),
-			settingsFile,
-			stateDir,
+			exec,
 			env: compiled.env
 		}),
 		lifecycle: { reuse: 'thread', destroyOnComplete: false },
@@ -52,7 +57,7 @@ export const runAgent = Effect.fn('runAgent')(function* (opts: {
 	// HTTP response, or the RUN_ERROR explaining why would never reach the browser.
 	const agentAbort = abortFrom(signal);
 	const stream = chat({
-		adapter: harness.createAdapter(session.model),
+		adapter: agent.createAdapter(session.model),
 		threadId: session.id,
 		messages,
 		abortController: agentAbort,
@@ -69,7 +74,7 @@ export const runAgent = Effect.fn('runAgent')(function* (opts: {
 		attributes: { environment: env.id, session: session.id, harness: harness.id },
 		onChunk: (chunk) => {
 			const c = chunk as { type: string; name?: string; value?: { sessionId?: string } };
-			if (c.type !== 'CUSTOM' || c.name !== harness.sessionEvent || !c.value?.sessionId) return Effect.void;
+			if (c.type !== 'CUSTOM' || c.name !== agent.sessionEvent || !c.value?.sessionId) return Effect.void;
 			// Remember the harness's own session id so the next turn resumes the agent's context.
 			// Best effort: a failure is logged and must not cut off the agent's reply.
 			return store.patchSession(session.id, { agentSessionId: c.value.sessionId }).pipe(
@@ -134,6 +139,10 @@ function abortFrom(signal: AbortSignal) {
 	return ac;
 }
 
+/** What the machine's own programs need to find their settings, e.g. which Docker to talk to. */
+const TOOL_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'CONTAINER_HOST', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+const toolEnv = () => Object.fromEntries(TOOL_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
+
 /** Run a shell command. Never fails: a non-zero exit, a timeout or a spawn error is a result. */
 const run = (command: string, cwd: string, env: Record<string, string>, timeout = Duration.seconds(20)) =>
 	Effect.callback<{ code: number; out: string }>((resume, signal) => {
@@ -144,7 +153,7 @@ const run = (command: string, cwd: string, env: Record<string, string>, timeout 
 				cwd,
 				signal,
 				timeout: Duration.toMillis(timeout),
-				env: { PATH: process.env.PATH ?? '', HOME: os.homedir(), ...proxyEnv(), ...env }
+				env: { PATH: process.env.PATH ?? '', HOME: os.homedir(), ...toolEnv(), ...proxyEnv(), ...env }
 			},
 			(err, stdout, stderr) => {
 				const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
@@ -164,34 +173,48 @@ const failed = (name: string, output: string): ProbeResult[] => [
 export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: StoredEnvironment) {
 	const prepared = yield* prepareSandbox(env).pipe(Effect.catchTag('SandboxBlocked', Effect.succeed));
 	if (prepared instanceof SandboxBlocked) return failed('Sandbox can start', prepared.message);
-	const { compiled, settingsFile, stateDir } = prepared;
+	const { compiled } = prepared;
+	const { plan, report } = compiled;
+	const { exec } = plan;
+	if (!exec) return failed('Can be checked', `Serebro cannot run single commands in ${report.sandbox.label}.`);
+	const onHost = report.sandbox.kind === 'process';
 	const cwd = workspacePath(env);
 	if (!fs.existsSync(cwd)) return failed('Workspace exists', `Missing: ${cwd}`);
 
+	for (const step of plan.launch.setup ?? []) {
+		// Building an image can take minutes the first time.
+		const r = yield* run(step.command, cwd, compiled.env, Duration.minutes(10));
+		if (r.code !== 0) return failed(step.title, redact(r.out, compiled.env));
+	}
+
 	const marker = `.serebro-probe-${Date.now()}`;
 	const outside = path.join(os.homedir(), marker);
-	const firstDenied = compiled.report.filesystem.denyRead.find(
+	const firstDenied = report.filesystem.denyRead.find(
 		(d) => d.source !== 'runtime' && hasContent(d.value.replace(/^~(?=$|\/)/, os.homedir()))
 	)?.value;
-	const allowed = compiled.report.network.allowed.filter((d) => !d.value.includes('*'));
+	const allowed = report.network.allowed.filter((d) => !d.value.includes('*'));
 	const firstAllowed = (allowed.find((d) => d.source === 'agent') ?? allowed[0])?.value;
+	const openNetwork = report.network.mode === 'open';
 	const blockedHost = ['example.org', 'neverssl.com', 'wikipedia.org'].find(
-		(h) => !compiled.report.network.allowed.some((a) => a.value === h || a.value === '*')
+		(h) => !report.network.allowed.some((a) => a.value === h || a.value === '*')
 	);
 
-	const probes: Array<{ name: string; command: string; expect: 'allowed' | 'blocked' }> = [
+	const probes: Array<{ name: string; command: string; expect: 'allowed' | 'blocked'; happened?: () => boolean }> = [
 		{ name: 'Runs a command', command: 'echo sandbox-ok', expect: 'allowed' },
 		{ name: 'Writes inside the workspace', command: `touch ${marker} && rm ${marker}`, expect: 'allowed' },
-		{ name: 'Writes outside the workspace', command: `touch ${outside}`, expect: 'blocked' },
+		// A container may let the agent write to a home folder of its own. What counts is this machine's.
+		{ name: 'Writes outside the workspace', command: `touch ${shellQuote(outside)}`, expect: 'blocked', happened: () => fs.existsSync(outside) },
 		{ name: 'Reads the Serebro data folder', command: canSee(DATA_DIR), expect: 'blocked' },
 		// Only sandbox-runtime reads policy files; with nono there is no such file to protect.
-		...(compiled.backend === 'srt'
+		...(getSandbox(compiled.backend).policyFiles
 			? [{ name: 'Changes its own policy file', command: `touch ${shellQuote(projectPolicyPath(env))}`, expect: 'blocked' as const }]
 			: []),
 		...(firstDenied
 			? [{ name: `Reads a denied path (${firstDenied})`, command: canSee(firstDenied.replace(/^~(?=$|\/)/, os.homedir())), expect: 'blocked' as const }]
 			: []),
-		...(blockedHost
+		...(openNetwork
+			? [{ name: 'Reaches a website', command: `curl -sS -m 8 -o /dev/null https://${blockedHost}`, expect: 'allowed' as const }]
+			: blockedHost
 			? [{ name: `Reaches a domain not on the list (${blockedHost})`, command: `curl -sS -m 8 -o /dev/null https://${blockedHost}`, expect: 'blocked' as const }]
 			: []),
 		...(firstAllowed
@@ -199,14 +222,13 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			: [])
 	];
 
-	// A stand-in for any service on this machine's localhost (Serebro's own API is one). nono
-	// shares the machine's network unless told otherwise, so check the agent cannot reach it.
+	// A stand-in for any service on this machine's localhost (Serebro's own API is one).
 	// (srt differs by platform here, so its behaviour is left as it was.)
-	const local = compiled.backend === 'nono' ? yield* listenOnLoopback : null;
+	const local = compiled.backend === 'srt' ? null : yield* listenOnLoopback;
 	// Reads are an allow-list under nono, so check the tool every coding agent leans on can
 	// read its settings and commit. A scratch repository in the private temp folder; signing
 	// is off because a signing helper is the user's own program and may live anywhere.
-	if (compiled.backend === 'nono' && which('git'))
+	if (compiled.backend !== 'srt' && (!onHost || which('git')))
 		probes.push({
 			name: 'Commits with git',
 			command:
@@ -234,10 +256,11 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 	}
 
 	return yield* Effect.forEach(probes, (p) =>
-		run(wrapCommand({ backend: compiled.backend, settingsFile, stateDir }, p.command), cwd, compiled.env).pipe(
+		run(`${exec} ${shellQuote(p.command)}`, cwd, compiled.env).pipe(
 			Effect.map((r): ProbeResult => {
-				const outcome = r.code === 0 ? 'allowed' : 'blocked';
-				return { ...p, outcome, pass: outcome === p.expect, output: redact(r.out, compiled.env) };
+				const { happened, ...probe } = p;
+				const outcome = (happened ? happened() : r.code === 0) ? 'allowed' : 'blocked';
+				return { ...probe, outcome, pass: outcome === p.expect, output: redact(r.out, compiled.env) };
 			})
 		)
 	).pipe(

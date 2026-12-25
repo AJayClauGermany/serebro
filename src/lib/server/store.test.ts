@@ -12,8 +12,10 @@ const input: EnvironmentInput = {
 	harness: 'claude-code',
 	model: 'claude-sonnet-4-5',
 	filesystem: { readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
-	network: { allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
+	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	sandbox: 'auto',
+	sandboxOptions: {},
+	approval: 'auto',
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentials: [{ name: 'ANTHROPIC_API_KEY', mode: 'direct', injectHosts: [], value: 'sk-secret-value' }]
 };

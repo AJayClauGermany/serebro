@@ -9,10 +9,18 @@
 // To expose it deliberately (e.g. behind your own auth proxy), set
 // SEREBRO_ALLOWED_HOSTS=serebro.example.com and SEREBRO_ALLOW_REMOTE=1.
 
-import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
 import { Effect } from 'effect';
 import { serverConfig } from '#lib/server/config.ts';
+import { loadPlugins } from '#lib/server/plugins/load.ts';
 import { runtime } from '#lib/server/runtime.ts';
+
+/** Runs once, before the first request. */
+export const init: ServerInit = async () => {
+	for (const p of await loadPlugins()) {
+		await runtime.runPromise(p.error ? Effect.logWarning(`Plugin ${p.file} was not loaded: ${p.error}`) : Effect.logInfo(`Loaded plugin ${p.file}`));
+	}
+};
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const extraHosts = serverConfig.allowedHosts;
