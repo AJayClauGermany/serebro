@@ -87,7 +87,8 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		// sandbox-runtime always allows writes to /tmp/claude but only binds it if it exists.
 		createDirs: ['/tmp/claude'],
 		exec: `${launcher} -c`,
-		launch: { run: `${launcher} ${line(...spec.argv)}` }
+		// "--": without it srt takes options meant for the agent, such as -c, --debug and --version.
+		launch: { run: `${launcher} -- ${line(...spec.argv)}` }
 	};
 }
 
