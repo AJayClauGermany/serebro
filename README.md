@@ -20,6 +20,8 @@ pnpm install
 pnpm dev
 ```
 
+New to Serebro? The [user guides](docs/README.md) start with a 20-minute [tutorial](docs/tutorials/first-sandboxed-agent.md) that takes you from install to a working sandboxed agent.
+
 Open http://localhost:5173 and click **New environment**. An environment is one agent, one sandbox and one set of rules. Then, on its page:
 
 1. **Run checks** tries the rules for real inside the sandbox.

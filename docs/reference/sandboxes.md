@@ -1,0 +1,126 @@
+# Sandboxes compared
+
+The rules you set are the same for every sandbox. What differs is which of them each one can enforce. To pick one, see [Choose a sandbox](../how-to/choose-a-sandbox.md). The **Sandboxes** page in Serebro shows this table with what is installed on your machine.
+
+## What each can enforce
+
+All of them can limit which folders the agent writes to. If a sandbox cannot enforce a rule on the form, the environment does not start. Serebro never ignores a rule.
+
+| | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Local ports | Uses your logins |
+|---|---|---|---|---|---|---|---|---|
+| **sandbox-runtime (srt)** | On this machine | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| **nono** | On this machine | macOS only | No | Yes | Yes | No | Linux only | Yes |
+| **Docker** | Container | Yes | Yes | Yes | No | No | Yes | Yes |
+| **Podman** | Container | Yes | Yes | Yes | No | No | Yes | Yes |
+| **Apple container** | MicroVM | Yes | Yes | No | No | No | Yes | Yes |
+| **Docker Sandboxes (sbx)** | MicroVM | No | Yes | Yes | [Needs setup](#docker-sandboxes) | Yes | Yes | No |
+| **microsandbox** | MicroVM | No | No | Yes | Yes | Yes | Yes | No |
+| **brig** | MicroVM | No | No | Yes | Yes | No | Yes | No |
+| **OpenShell** | MicroVM | No | No | Yes | Yes | No | Yes | No |
+| **asb** | Container | No | No | Yes | No | No | No | Yes |
+| **Vercel Sandbox** | Cloud | No | No | Yes | Yes | No | Inside only | No |
+
+- **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
+- **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
+
+## How far each was tested
+
+| Level | Sandboxes | What it means |
+|---|---|---|
+| **Run** | sandbox-runtime, nono, Docker | The checks and Claude Code were run in it, on Linux. |
+| **Config** | microsandbox | Its own tool accepted the settings Serebro writes. No agent has been run in it. |
+| **Docs** | All others | Written from the vendor's documentation. Not run yet. |
+
+With anything but the first group, open **What it runs** on the environment page and read the commands before you use it.
+
+## What works where
+
+| | Browser chats | Run checks | Import its config |
+|---|---|---|---|
+| **sandbox-runtime** | Yes | Yes | Yes |
+| **nono** | Yes | Yes | Yes |
+| **Docker, Podman, Apple container** | No | Yes | No |
+| **microsandbox** | No | Yes | Yes |
+| **brig, OpenShell, Vercel Sandbox** | No | No | Yes |
+| **Docker Sandboxes, asb** | No | No | No |
+
+All of them can be [started from a terminal](../how-to/launch-from-a-terminal.md).
+
+## What each needs
+
+| Sandbox | Needs |
+|---|---|
+| **sandbox-runtime** | Linux: `bubblewrap`, `socat`, `ripgrep`, and a machine that lets bubblewrap start. macOS: `ripgrep`. |
+| **nono** | The `nono` program. On Linux, version 5.13 or newer with Landlock. |
+| **Docker** | [Docker](https://docs.docker.com/get-started/get-docker/), running |
+| **Podman** | [Podman](https://podman.io/docs/installation) |
+| **Apple container** | A Mac with Apple silicon and macOS 26 |
+| **Docker Sandboxes** | [`sbx`](https://docs.docker.com/ai/sandboxes/). Run `sbx login` once. |
+| **microsandbox** | `npm install -g microsandbox`, and hardware virtualization. Docker as well, unless you name an image that has the agent. |
+| **brig** | [brig](https://github.com/brig-sh/brig) |
+| **OpenShell** | [OpenShell](https://github.com/NVIDIA/OpenShell) and a running gateway |
+| **asb** | [asb](https://github.com/ashishb/amazing-sandbox), with Docker or Podman |
+| **Vercel Sandbox** | `npm install -g sandbox`, and a Vercel account. Run `sandbox login` once. |
+
+On Windows, run Serebro in WSL2.
+
+## Quirks worth knowing
+
+### Docker, Podman and Apple container
+
+- The agent comes from an image, so tools installed on your machine are not there. See [Run an agent in Docker](../how-to/run-in-docker.md).
+- Only files that exist at the start can be hidden or protected.
+- With the network open, the agent can also reach other devices on your network. With Docker Desktop on a Mac it can reach services on your machine too, including Serebro.
+
+### Docker Sandboxes
+
+- To limit websites, your machine-wide `sbx` policy must be deny-all. Set it once with `sbx policy init deny-all`, then tick **My machine-wide policy is deny-all**.
+- Allowed websites are only ever added. To take one back, remove the sandbox first. The **Launch** box shows the command.
+- It has its own copies of the agents: Claude Code, Codex, OpenCode, GitHub Copilot CLI and Droid.
+
+### microsandbox
+
+- To check website names it opens HTTPS connections with its own certificate. Tools that insist on a specific certificate will refuse.
+
+### brig
+
+- Only the project folder is shared.
+- After changing a network rule, run `brig stop`.
+- It includes Claude Code, Codex, Gemini CLI, Grok Build, OpenCode and Pi.
+
+### OpenShell and Vercel Sandbox
+
+- Both work on a **copy** of your project. Your files change only when you bring the result back.
+- Vercel uploads the whole project, including files git ignores, and charges for running time.
+
+### asb
+
+- It always shares `~/.config` and the settings folders of several agents, including logins of other tools.
+- It cannot be given keys. Log the agent in outside the sandbox first.
+
+## sandbox-runtime and nono in detail
+
+| | sandbox-runtime | nono |
+|---|---|---|
+| **Reading files** | Everything is readable except hidden paths | Only system folders, the workspace and paths you grant are readable. Your home folder is hidden by default. |
+| **Network** | Always a list of websites, or off | The same |
+| **Policy files** | Yes | No. The form turns them off. |
+| **Allow local ports** | Yes | Linux only, where user namespaces are available. Blocked on macOS. |
+| **Writable folders that do not exist yet** | The agent can create them | The agent cannot. Serebro creates the agent's own folders and warns about the rest. |
+| **Other running programs** | Hidden | Visible: names and command lines. Their environment variables too, if Serebro runs as root. |
+| **Services on this machine's localhost** | Not reachable on Linux | Not reachable |
+| **Unix sockets** (Docker, ssh-agent) | Blocked | Blocked on Linux for sockets with a file path. Abstract sockets are only blocked on Linux 6.12 or newer. |
+| **Shared memory (`/dev/shm`)** | A private one per sandbox | Not available. Some tools fail, for example Python `multiprocessing` and pytest-xdist. |
+| **Changing permissions (`chmod`) on your files outside the workspace** | Blocked | Not blocked. Changing content, deleting and renaming are blocked. |
+
+## How Automatic chooses
+
+1. sandbox-runtime, if its tools are installed and bubblewrap can start a full sandbox.
+2. Otherwise nono, if it is installed.
+3. If neither can run, the environment is blocked and the panel lists what to install.
+
+Automatic never picks any of the others. On the **Sandboxes** page, the one it uses is tagged **used by Automatic**.
+
+## Not supported
+
+The **Not supported yet** box on the **Sandboxes** page lists other known sandboxes and why Serebro does not set them up. A [plugin](../how-to/write-a-plugin.md) can add one.
