@@ -72,6 +72,12 @@ describe('every sandbox', () => {
 	}
 });
 
+describe('sandbox-runtime', () => {
+	it('leaves options typed after the script to the agent', () => {
+		expect(compile('srt').plan.launch.run).toMatch(/ -- claude /);
+	});
+});
+
 describe('Docker', () => {
 	const args = (over?: Over, secrets?: Record<string, string>) => compile('docker', over, secrets).plan.launch.run;
 

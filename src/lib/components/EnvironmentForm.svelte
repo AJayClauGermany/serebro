@@ -164,11 +164,18 @@
 	// Live preview: recompile the policy on the server whenever the form changes.
 	$effect(() => {
 		const body = JSON.stringify(payload());
+		let current = true;
 		const t = setTimeout(async () => {
 			const res = await fetch('/api/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-			if (res.ok) ({ report, fit } = await res.json());
+			if (!res.ok) return;
+			const preview = await res.json();
+			// A slow answer about an older version of the form must not replace a newer one.
+			if (current) ({ report, fit } = preview);
 		}, 250);
-		return () => clearTimeout(t);
+		return () => {
+			current = false;
+			clearTimeout(t);
+		};
 	});
 
 	async function save(e: SubmitEvent) {

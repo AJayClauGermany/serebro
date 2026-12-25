@@ -1,0 +1,41 @@
+# Choose a sandbox
+
+Most people can leave **Sandbox** on **Automatic** and skip this page. It uses sandbox-runtime, or nono where sandbox-runtime cannot run. Read on if you want a stronger wall, or need something those two cannot do.
+
+## Start from what you need
+
+| You want… | Good choices |
+|---|---|
+| The least setup, using your installed tools and logins | sandbox-runtime, nono |
+| To chat with the agent in the browser | sandbox-runtime, nono |
+| Only certain websites reachable | sandbox-runtime, nono, microsandbox, brig, OpenShell, Vercel Sandbox |
+| Any website reachable, but little of your machine visible | Docker, Podman |
+| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes |
+| To hide or protect single files in the project | sandbox-runtime, Docker, Podman, Apple container |
+| A separate virtual machine | microsandbox, Docker Sandboxes, Apple container, or brig on macOS |
+| Nothing running on your machine | Vercel Sandbox (your project is uploaded) |
+
+Only sandbox-runtime, nono and Docker have been tested by running agents in them. The rest were written from their documentation. Check [how far each was tested](../reference/sandboxes.md#how-far-each-was-tested) before you rely on one.
+
+## See what is installed
+
+Open **Sandboxes** at the top of the page. The table shows what each one can enforce. Below it, each sandbox has a card with its install command and its quirks.
+
+## Pick one for an environment
+
+1. Open the environment and click **Edit**, or click **+ New environment**.
+2. Open the **Sandbox** section. The list shows the sandboxes installed on this machine. Click **… more, not installed here** for the rest.
+3. Look at the tag next to each name:
+   - **can enforce this**: it can enforce every rule on the form right now.
+   - **cannot enforce this**: it cannot, and the line below says which rule is the problem.
+4. Select one. Any settings of its own (image, ports, limits) appear below the list.
+5. Read **Good to know about …** if it is shown.
+6. Click **Save changes** or **Add environment**.
+
+The tags update as you change the form. If the sandbox you want cannot enforce a rule, either change that rule or pick another sandbox. Serebro will not start the environment while the two disagree.
+
+> The pre-filled **Never writable** entries (`.env`, `.env.local`) are removed when you pick a sandbox that cannot protect them, as long as you have not changed the list. In that case the agent can edit those files.
+
+## Check your work
+
+On the environment page, click **Run checks**. It works with sandbox-runtime, nono, Docker, Podman, Apple container and microsandbox. For the others, start the agent and ask it to try something it should not be able to do.
