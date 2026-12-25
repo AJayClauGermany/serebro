@@ -1,8 +1,8 @@
-// A TanStack AI sandbox provider backed by a local sandbox: Anthropic's sandbox-runtime
-// (srt) or nono.
+// A TanStack AI sandbox provider backed by one of Serebro's sandboxes that runs on this
+// machine's own files (srt or nono).
 //
 // It reuses the local-process handle (real host folder, real process tree) and wraps
-// every command the harness runs in the sandbox's launcher (see `wrapCommand`). The
+// every command the harness runs in the sandbox's launcher (the plan's `exec`). The
 // sandbox applies the filesystem and network rules and routes traffic through its
 // filtering proxy.
 //
@@ -17,7 +17,7 @@ import type {
 	SandboxProvider
 } from '@tanstack/ai-sandbox';
 import { localProcessSandbox } from '@tanstack/ai-sandbox-local-process';
-import { wrapCommand, type WrapTarget } from './sandbox-backends.ts';
+import { shellQuote } from './shell.ts';
 
 /**
  * Host env vars the sandbox itself needs. srt routes allowed traffic through an upstream
@@ -40,7 +40,11 @@ export function proxyEnv(): Record<string, string> {
 	return Object.fromEntries(PROXY_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
 }
 
-export interface LocalSandboxConfig extends WrapTarget {
+export interface LocalSandboxConfig {
+	/** Id of the sandbox. */
+	backend: string;
+	/** Start of the command that runs something inside it. */
+	exec: string;
 	/** Host folder the agent works in. */
 	workspace: string;
 	/** Env vars for every command (credentials, TMPDIR, harness flags). */
@@ -66,7 +70,7 @@ const CAPS: SandboxCapabilities = {
 function wrapHandle(inner: SandboxHandle, config: LocalSandboxConfig): SandboxHandle {
 	const wrap = (command: string, options?: ProcessOptions): [string, ProcessOptions] => {
 		config.onCommand?.(command);
-		return [wrapCommand(config, command), { ...options, env: { ...config.env, ...options?.env } }];
+		return [`${config.exec} ${shellQuote(command)}`, { ...options, env: { ...config.env, ...options?.env } }];
 	};
 	return {
 		id: inner.id,

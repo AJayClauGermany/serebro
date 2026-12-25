@@ -1,7 +1,9 @@
-// Compile an unsaved environment form into its access report, for the live preview.
+// Compile an unsaved environment form into its access report, for the live preview, and check
+// which other sandboxes could enforce the same rules.
 import { Effect } from 'effect';
 import { api, requestJson } from '#lib/server/http.ts';
 import { compileChecked } from '#lib/server/policy.ts';
+import { sandboxFit } from '#lib/server/fit.ts';
 import { decodeEnvironmentInput, type StoredEnvironment } from '#lib/server/schemas.ts';
 import { Store } from '#lib/server/store.ts';
 
@@ -26,6 +28,6 @@ export const POST = ({ request }) =>
 				createdAt: '',
 				updatedAt: ''
 			};
-			return (yield* compileChecked(env, secrets)).report;
+			return { report: (yield* compileChecked(env, secrets)).report, fit: sandboxFit(env, secrets) };
 		})
 	);

@@ -2,7 +2,9 @@ import { Effect } from 'effect';
 import { page } from '#lib/server/http.ts';
 import { compileFor } from '#lib/server/policy.ts';
 import { Store } from '#lib/server/store.ts';
-import { systemStatus } from '#lib/server/system.ts';
+import { getSandbox } from '#lib/server/sandbox-backends.ts';
+import { getHarness, harnessInfo } from '#lib/server/harnesses.ts';
+import { launchView } from '#lib/server/launch.ts';
 
 export const load = ({ params }) =>
 	page(
@@ -10,10 +12,13 @@ export const load = ({ params }) =>
 		Effect.gen(function* () {
 			const store = yield* Store;
 			const env = yield* store.getEnvironment(params.id);
+			const compiled = yield* compileFor(env);
 			return {
 				environment: yield* store.toView(env),
-				access: (yield* compileFor(env)).report,
-				harness: systemStatus().harnesses.find((h) => h.id === env.harness)!,
+				access: compiled.report,
+				launch: launchView(env, compiled),
+				policyFiles: !!getSandbox(compiled.backend).policyFiles,
+				harness: harnessInfo(getHarness(env.harness)),
 				sessions: (yield* store.listSessions).filter((s) => s.environmentId === env.id)
 			};
 		})

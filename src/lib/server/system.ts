@@ -2,7 +2,8 @@
 
 import os from 'node:os';
 import type { SystemCheck, SystemStatus } from '#lib/types.ts';
-import { listHarnesses } from './harnesses';
+import { listHarnesses } from './harnesses.ts';
+import { PLUGIN_DIR, pluginStatuses } from './plugins/load.ts';
 import { DATA_DIR } from './config.ts';
 import { sandboxBackends } from './sandbox-backends.ts';
 
@@ -15,14 +16,16 @@ export function systemStatus(): SystemStatus {
 		fix: 'Install Node.js 20 or newer'
 	};
 	const sandboxes = sandboxBackends();
-	// One working sandbox is enough. Show the checks of the one `auto` uses.
+	// One working sandbox is enough. With none, show what the one `auto` would use is missing.
 	const preferred = sandboxes.find((b) => b.preferred)!;
 	const checks = [node, ...preferred.checks];
 	return {
 		platform: os.platform(),
-		ready: checks.every((c) => c.ok),
+		ready: node.ok && sandboxes.some((b) => b.available),
 		checks,
 		sandboxes,
+		plugins: pluginStatuses(),
+		pluginDir: PLUGIN_DIR,
 		harnesses: listHarnesses(),
 		dataDir: DATA_DIR
 	};

@@ -71,34 +71,34 @@
 			{/if}
 			<div class="label bad">Cannot read</div>
 			<ul>
-				{@render entries(
-					report.filesystem.denyRead,
-					report.sandbox.id === 'nono' ? 'Nothing extra' : 'Nothing hidden: the agent can read every file you can'
-				)}
+				{@render entries(report.filesystem.denyRead, 'Nothing extra')}
 			</ul>
 			{#if report.filesystem.allowRead.length}
-				<div class="label ok">Re-allowed for reading</div>
+				<div class="label ok">{report.sandbox.id === 'srt' ? 'Re-allowed for reading' : 'Can read, extra'}</div>
 				<ul>{@render entries(report.filesystem.allowRead, '')}</ul>
 			{/if}
 			<div class="label bad">Never writable</div>
 			<ul>{@render entries(report.filesystem.denyWrite, 'Nothing extra')}</ul>
 			<p class="small muted">
 				{report.filesystem.readOnlyNote}
-				{#if report.sandbox.id === 'srt'}Shell startup files and <code>.git/hooks</code> are always protected.{/if}
 			</p>
 		</div>
 
 		<div class="group">
 			<h3>Network</h3>
 			<div class="label ok">Can connect to</div>
-			<ul>{@render entries(report.network.allowed, 'Nothing: no network access')}</ul>
+			<ul>{@render entries(report.network.allowed, report.network.mode === 'open' ? 'Any website' : 'Nothing: no network access')}</ul>
 			{#if report.network.denied.length}
 				<div class="label bad">Always blocked</div>
 				<ul>{@render entries(report.network.denied, '')}</ul>
 			{/if}
 			<p class="small muted">
 				{report.network.note}
-				Local ports: <strong>{report.network.localBinding ? 'allowed' : 'blocked'}</strong>.
+				{#if report.sandbox.kind === 'process'}
+					Local ports: <strong>{report.network.localBinding ? 'allowed' : 'blocked'}</strong>.
+				{:else}
+					Programs can open ports inside the sandbox. Only ports you publish can be reached from this machine.
+				{/if}
 			</p>
 		</div>
 
@@ -112,15 +112,16 @@
 				<div class="label">Not set</div>
 				<ul>{@render entries(report.credentials.missing, '')}</ul>
 			{/if}
+			{#if !report.sandbox.usesHostHome}<p class="small muted">Your logins on this machine are not in the sandbox.</p>{/if}
 			<p class="small muted">The agent gets no other environment variables from this machine.</p>
 		</div>
 
 		{#if !compact}
 			<div class="group">
 				<button class="ghost small" onclick={() => (showRaw = !showRaw)}>
-					{showRaw ? '▾' : '▸'} Raw {report.sandbox.id === 'nono' ? 'nono profile' : 'sandbox-runtime settings'}
+					{showRaw ? '▾' : '▸'} Raw {report.sandbox.settingsLabel}
 				</button>
-				{#if showRaw}<pre class="raw">{JSON.stringify(report.rawSettings, null, 2)}</pre>{/if}
+				{#if showRaw}<pre class="raw">{typeof report.rawSettings === 'string' ? report.rawSettings : JSON.stringify(report.rawSettings, null, 2)}</pre>{/if}
 			</div>
 		{/if}
 	{/if}
@@ -140,7 +141,7 @@
 	.src { font: 700 0.65rem var(--sans); text-transform: uppercase; border: 1px solid var(--line); padding: 0 4px; margin-left: 6px; color: var(--muted); }
 	.note { font-size: 0.8rem; color: var(--muted); word-break: normal; }
 	.warnlist { display: flex; flex-direction: column; gap: 6px; border-bottom: 2px solid var(--line); }
-	.policy-src { padding: 10px 16px; border-bottom: 2px solid var(--line); word-break: break-all; }
+	.policy-src { padding: 10px 16px; border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
 	.blocked { white-space: pre-wrap; }
 	.raw { font: 0.75rem var(--mono); overflow: auto; max-height: 320px; background: var(--bg); border: 2px solid var(--line); padding: 8px; }
 </style>

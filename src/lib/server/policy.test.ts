@@ -13,8 +13,10 @@ const env = (over: Partial<StoredEnvironment> = {}): StoredEnvironment => ({
 	harness: 'claude-code',
 	model: 'default',
 	sandbox: 'auto',
+	sandboxOptions: {},
+	approval: 'auto',
 	filesystem: { readWrite: [], denyRead: ['~/.ssh'], allowRead: [], denyWrite: [] },
-	network: { allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
+	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentials: [],
 	createdAt: '',
@@ -27,7 +29,7 @@ describe('compilePolicy', () => {
 		const c = compilePolicy(env(), {}, SRT, 'linux');
 		expect(c.backend).toBe('srt');
 		expect(c.report.blocked).toBeNull();
-		expect(c.settings).toHaveProperty('filesystem.allowWrite');
+		expect(c.plan.settings).toHaveProperty('filesystem.allowWrite');
 		expect(c.report.filesystem.readOnly).toEqual([]);
 	});
 
@@ -35,7 +37,7 @@ describe('compilePolicy', () => {
 		const c = compilePolicy(env(), {}, NONO, 'linux');
 		expect(c.backend).toBe('nono');
 		expect(c.report.blocked).toBeNull();
-		expect(c.settings).toMatchObject({ extends: 'default', network: { allow_domain: ['api.anthropic.com'] } });
+		expect(c.plan.settings).toMatchObject({ extends: 'default', network: { allow_domain: ['api.anthropic.com'] } });
 		expect(c.report.sandbox.id).toBe('nono');
 	});
 
@@ -78,12 +80,12 @@ describe('compilePolicy', () => {
 
 	it('gives local ports under nono a private loopback, not a port range', () => {
 		const c = compilePolicy(
-			env({ network: { allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: true } }),
+			env({ network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: true } }),
 			{},
 			NONO,
 			'linux'
 		);
-		expect(c.settings).toMatchObject({ linux: { af_unix_mediation: 'pathname', isolate: { network: true, loopback: true } } });
+		expect(c.plan.settings).toMatchObject({ linux: { af_unix_mediation: 'pathname', isolate: { network: true, loopback: true } } });
 	});
 
 	it('blocks when the sandbox cannot run', () => {

@@ -1,6 +1,7 @@
 // Read and edit the sandbox policy file for an environment.
 import { Effect } from 'effect';
 import { api, requestJson } from '#lib/server/http.ts';
+import { refreshLaunch } from '#lib/server/launch.ts';
 import { compileFor, starterPolicy } from '#lib/server/policy.ts';
 import { resolvePolicyFile, writePolicyFile } from '#lib/server/policy-file.ts';
 import { decodeBody, PolicyWriteBody } from '#lib/server/schemas.ts';
@@ -37,6 +38,7 @@ export const PUT = ({ params, request }) =>
 			const env = yield* (yield* Store).getEnvironment(params.id);
 			const body = yield* requestJson(request).pipe(Effect.flatMap(decodeBody(PolicyWriteBody)));
 			yield* writePolicyFile(env, body.target, body.content);
+			yield* refreshLaunch(env).pipe(Effect.catch((e) => Effect.logWarning('Could not refresh the launch script', e.message)));
 			return { ok: true, hash: (yield* compileFor(env)).report.hash };
 		})
 	);
