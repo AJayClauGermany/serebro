@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from '@effect/vitest';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 import { Effect } from 'effect';
 import type { EnvironmentInput } from '#lib/types.ts';
 import { DATA_DIR } from './config.ts';
+import { varlock } from './credentials/varlock.ts';
 import { launchScript, launchView, prepareLaunch, refreshLaunch } from './launch.ts';
 import type { SandboxPlugin } from './plugins/api.ts';
 import { register, resetPlugins } from './plugins/registry.ts';
@@ -48,9 +49,13 @@ const input: EnvironmentInput = {
 	sandbox: 'fake',
 	sandboxOptions: {},
 	approval: 'auto',
-	filesystem: { readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
+	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
+	credentialManager: 'sandbox',
+	credentialManagerOptions: {},
+	credentialSource: 'none',
+	credentialSourceOptions: {},
 	credentials: [{ name: 'KEY', mode: 'direct', injectHosts: [], value: `it's "$HOME" \`x\`` }]
 };
 
@@ -105,6 +110,32 @@ describe('launch', () => {
 				fs.writeFileSync(path.join(ws, 'later.txt'), '');
 				expect(() => execFileSync('/bin/sh', ['-c', script!], { encoding: 'utf8', stdio: 'pipe' })).toThrow(/exists now, and a rule is about it/);
 			})
+		);
+	});
+
+	it('writes masked keys to a file only their manager reads, and removes it with the key', async () => {
+		vi.spyOn(varlock, 'checks').mockReturnValue([{ name: 'varlock', ok: true, detail: 'yes' }]);
+		register('sandbox', { ...fake, id: 'fake-filter', keyProxy: 'own-filter' }, 'test');
+		await Effect.runPromise(
+			Effect.gen(function* () {
+				const store = yield* Store;
+				const masked: EnvironmentInput = {
+					...input,
+					sandbox: 'fake-filter',
+					credentialManager: 'varlock',
+					credentials: [{ name: 'KEY', mode: 'masked', injectHosts: ['api.anthropic.com'], value: 'sk-real' }]
+				};
+				const env = yield* store.createEnvironment(masked);
+				yield* prepareLaunch(env);
+				const dir = path.join(DATA_DIR, 'sandboxes', env.id);
+				const holding = () => fs.readdirSync(dir).filter((f) => fs.statSync(path.join(dir, f)).isFile() && fs.readFileSync(path.join(dir, f), 'utf8').includes('sk-real'));
+				expect(holding()).toEqual(['key-KEY']);
+				expect(fs.statSync(path.join(dir, 'key-KEY')).mode & 0o777).toBe(0o600);
+				const without = yield* store.updateEnvironment(env.id, { ...masked, credentials: [] });
+				yield* refreshLaunch(without);
+				expect(holding()).toEqual([]);
+				expect(fs.existsSync(path.join(dir, 'key-KEY'))).toBe(false);
+			}).pipe(Effect.provide(Store.layer))
 		);
 	});
 

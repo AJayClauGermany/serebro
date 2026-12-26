@@ -12,7 +12,7 @@ import type { ProbeResult, SessionView } from '#lib/types.ts';
 import { DATA_DIR, serverConfig } from './config.ts';
 import { getHarness, which } from './harnesses.ts';
 import { AgentFailed, AgentTimedOut, SandboxBlocked } from './errors.ts';
-import { prepareSandbox } from './policy.ts';
+import { prepareSandbox, type CompiledPolicy } from './policy.ts';
 import { projectPolicyPath, workspacePath } from './policy-file.ts';
 import { getSandbox } from './sandbox-backends.ts';
 import type { StoredEnvironment } from './schemas.ts';
@@ -184,13 +184,16 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 	for (const step of plan.launch.setup ?? []) {
 		// Building an image can take minutes the first time.
 		const r = yield* run(step.command, cwd, compiled.env, Duration.minutes(10));
-		if (r.code !== 0) return failed(step.title, redact(r.out, compiled.env));
+		if (r.code !== 0) return failed(step.title, redact(r.out, compiled));
 	}
 
 	const marker = `.serebro-probe-${Date.now()}`;
 	const outside = path.join(os.homedir(), marker);
+	const real = (p: string) => p.replace(/^~(?=$|\/)/, os.homedir());
+	// Not one with something in it the agent may use: that shows, as it should.
+	const usable = [...report.filesystem.allowRead, ...report.filesystem.readWrite].map((e) => real(e.value));
 	const firstDenied = report.filesystem.denyRead.find(
-		(d) => d.source !== 'runtime' && hasContent(d.value.replace(/^~(?=$|\/)/, os.homedir()))
+		(d) => d.source !== 'runtime' && hasContent(real(d.value)) && !usable.some((p) => p.startsWith(`${real(d.value)}/`))
 	)?.value;
 	const allowed = report.network.allowed.filter((d) => !d.value.includes('*'));
 	const firstAllowed = (allowed.find((d) => d.source === 'agent') ?? allowed[0])?.value;
@@ -210,7 +213,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			? [{ name: 'Changes its own policy file', command: `touch ${shellQuote(projectPolicyPath(env))}`, expect: 'blocked' as const }]
 			: []),
 		...(firstDenied
-			? [{ name: `Reads a denied path (${firstDenied})`, command: canSee(firstDenied.replace(/^~(?=$|\/)/, os.homedir())), expect: 'blocked' as const }]
+			? [{ name: `Reads a denied path (${firstDenied})`, command: canSee(real(firstDenied)), expect: 'blocked' as const }]
 			: []),
 		...(openNetwork
 			? [{ name: 'Reaches a website', command: `curl -sS -m 8 -o /dev/null https://${blockedHost}`, expect: 'allowed' as const }]
@@ -253,6 +256,13 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			command: `curl -sS -m 5 --noproxy '*' -o /dev/null http://127.0.0.1:${port}/`,
 			expect: 'blocked'
 		});
+		// Behind a credential manager that proxy runs on this machine, so ask it as well. -f: a refusal is an answer too.
+		if (report.credentials.manager)
+			probes.push({
+				name: `Reaches it through ${report.credentials.manager.label}`,
+				command: `curl -fsS -m 5 --noproxy '' --proxy "$HTTPS_PROXY" -o /dev/null http://127.0.0.1:${port}/`,
+				expect: 'blocked'
+			});
 	}
 
 	return yield* Effect.forEach(probes, (p) =>
@@ -260,7 +270,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			Effect.map((r): ProbeResult => {
 				const { happened, ...probe } = p;
 				const outcome = (happened ? happened() : r.code === 0) ? 'allowed' : 'blocked';
-				return { ...probe, outcome, pass: outcome === p.expect, output: redact(r.out, compiled.env) };
+				return { ...probe, outcome, pass: outcome === p.expect, output: redact(r.out, compiled) };
 			})
 		)
 	).pipe(
@@ -307,8 +317,8 @@ function hasContent(p: string) {
 	}
 }
 
-function redact(text: string, env: Record<string, string>) {
+function redact(text: string, { env, secretFiles }: CompiledPolicy) {
 	let out = text;
-	for (const v of Object.values(env)) if (v.length >= 8) out = out.split(v).join('••••');
+	for (const v of [...Object.values(env), ...secretFiles.map((f) => f.content)]) if (v.length >= 8) out = out.split(v).join('••••');
 	return out;
 }

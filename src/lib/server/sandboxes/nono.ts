@@ -12,6 +12,7 @@ import type { SandboxPlan, SandboxPlugin, SandboxSpec } from '../plugins/api.ts'
 import { line, shellQuote, which } from '../shell.ts';
 import { unsupported } from './checks.ts';
 import { looksLikeFile } from './mounts.ts';
+import { readNeeds } from './needs.ts';
 import { compileNonoProfile } from './nono-profile.ts';
 
 const SETTINGS_FILE = 'nono-profile.json';
@@ -22,54 +23,15 @@ export function nonoBinary(): string | null {
 }
 
 /** The nono launcher, up to (not including) the command to run. */
-export function nonoLauncher(bin: string, profile: string, stateDir: string) {
+export function nonoLauncher(bin: string, profile: string, stateDir: string, keyProxy = false) {
 	// --silent: no banner and no prompts.
 	// No --allow-cwd: the profile grants the workspace by path, never by where a command starts.
 	// Audit and rollback are nono's own session records; Serebro keeps the transcript.
 	// XDG_STATE_HOME is for nono itself; the profile removes it from the agent's environment.
-	return `env XDG_STATE_HOME=${shellQuote(stateDir)} ${shellQuote(bin)} --silent run --no-audit --no-rollback --profile ${shellQuote(profile)} --`;
-}
-
-const SYSTEM_GIT_CONFIG = ['/etc/gitconfig', '/opt/homebrew/etc/gitconfig', '/usr/local/etc/gitconfig'];
-
-/**
- * What an agent must be able to read to start at all, where reads are an allow-list: its own
- * program files, the Node.js install it runs on, and the machine's CA bundle when a corporate
- * proxy is in use. Each grant is as narrow as it can be: a program that does not sit in an
- * install folder of its own is granted as a single file, never as the folder around it (which
- * could be ~/.local or ~/bin).
- */
-function readNeeds(spec: SandboxSpec): AccessEntry[] {
-	const out: AccessEntry[] = [];
-	const add = (value: string, note: string) => {
-		if (!out.some((e) => e.value === value)) out.push({ value, source: 'runtime', note });
-	};
-	const real = (p: string | null) => (p && spec.stat(p) !== null ? spec.resolve(p) : null);
-	const node = real(spec.which('node') ?? process.execPath);
-	if (node) {
-		// <prefix>/bin/node with <prefix>/lib/node_modules next to it is a Node.js install folder.
-		const prefix = path.dirname(path.dirname(node));
-		const isPrefix = path.basename(path.dirname(node)) === 'bin' && spec.stat(path.join(prefix, 'lib', 'node_modules')) === 'dir';
-		if (isPrefix && path.dirname(prefix) !== prefix) add(prefix, 'Node.js install (agents run on it)');
-		else add(node, 'Node.js program');
-	}
-	const { harness } = spec;
-	for (const name of new Set([harness.binary, harness.chat?.binary ?? harness.binary])) {
-		const bin = real(spec.which(name));
-		if (!bin) continue;
-		const dir = path.dirname(bin);
-		// A program inside a "bin" folder shares it with unrelated files: grant only the program.
-		if (path.basename(dir) === 'bin' || dir === spec.home || path.dirname(dir) === dir) add(bin, `${harness.label} program`);
-		else add(dir, `${harness.label} program files`);
-	}
-	// The machine-wide git settings. Without them git warns on every command and refuses to commit.
-	// (nono's git_config group covers the user's own files.)
-	for (const f of SYSTEM_GIT_CONFIG) if (spec.stat(f) !== null) add(f, 'System git settings');
-	for (const k of ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_DIR']) {
-		const v = process.env[k];
-		if (v) add(v, `CA certificates from ${k}`);
-	}
-	return out;
+	return `env XDG_STATE_HOME=${shellQuote(stateDir)} ${shellQuote(bin)} --silent run --no-audit --no-rollback${
+		// Its port is only known at the start, so it cannot be in the profile.
+		keyProxy ? ' --upstream-proxy "$SEREBRO_KEY_PROXY"' : ''
+	} --profile ${shellQuote(profile)} --`;
 }
 
 function compile(spec: SandboxSpec): SandboxPlan {
@@ -77,7 +39,7 @@ function compile(spec: SandboxSpec): SandboxPlan {
 	const readOnly = readNeeds(spec);
 	const warnings: string[] = [];
 	const unenforceable: string[] = [];
-	if (spec.upstreamProxy.hasCredentials)
+	if (spec.upstreamProxy.hasCredentials && !spec.keyProxy)
 		warnings.push("This machine's proxy needs a username and password, which nono cannot pass on. Allowed domains may be unreachable.");
 	if (network.mode === 'open')
 		unenforceable.push(
@@ -94,7 +56,7 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		allowedDomains: network.allowed,
 		deniedDomains: network.denied,
 		localBinding: network.localPorts,
-		upstreamProxy: spec.upstreamProxy.hostPort,
+		upstreamProxy: spec.keyProxy ? undefined : spec.upstreamProxy.hostPort,
 		maskedCredentials: spec.credentials.masked.map((m) => m.name),
 		resolve: spec.resolve,
 		isFile: (p) => spec.stat(p) === 'file'
@@ -116,7 +78,7 @@ function compile(spec: SandboxSpec): SandboxPlan {
 			`${absentFiles.join(', ')} ${absentFiles.length === 1 ? 'does' : 'do'} not exist yet, and nono cannot let the agent create ${them(absentFiles)}. Run ${harness.label} once outside Serebro first.`
 		);
 
-	const launcher = nonoLauncher(nonoBinary() ?? 'nono', path.join(spec.dir, SETTINGS_FILE), path.join(spec.dir, STATE_DIR));
+	const launcher = nonoLauncher(nonoBinary() ?? 'nono', path.join(spec.dir, SETTINGS_FILE), path.join(spec.dir, STATE_DIR), !!spec.keyProxy);
 	return {
 		settings: compiled.profile,
 		files: [{ name: SETTINGS_FILE, content: JSON.stringify(compiled.profile, null, 2) }],
@@ -212,6 +174,7 @@ export function importNono(text: string): ImportedRules {
 	const allowed = list(n.allow_domain);
 	return {
 		filesystem: {
+			reads: 'listed',
 			readWrite: [...list(f.allow), ...list(f.allow_file)].filter((x) => !/^\/(dev|proc)(\/|$)/.test(x)),
 			denyRead: list(f.deny),
 			allowRead: [...list(f.read), ...list(f.read_file)],
@@ -243,14 +206,17 @@ export const nono: SandboxPlugin = {
 	summary: 'One small program that also works where bubblewrap cannot, such as inside a container. The agent sees only the folders you grant.',
 	capabilities: {
 		write: { support: 'yes' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'partial', note: 'Not inside a folder the agent may use on Linux' },
 		protect: { support: 'no', note: 'Writable folders are writable as a whole' },
 		offline: { support: 'yes' },
 		domains: { support: 'yes' },
-		masking: { support: 'no', note: 'Not supported by Serebro yet' },
+		masking: { support: 'no', note: 'Only with a credential manager' },
 		ports: { support: 'partial', note: 'Linux with user namespaces' },
 		home: { support: 'yes' }
 	},
+	traits: { reads: 'listed', home: 'host', processes: 'visible', lan: 'blocked', project: 'live', tools: 'host' },
+	keyProxy: 'own-filter',
 	quirks: [
 		'Other running programs stay visible to the agent, and it can change permissions (chmod) on files you own.',
 		'It can only grant paths that already exist.',

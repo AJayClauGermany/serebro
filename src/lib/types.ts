@@ -9,10 +9,16 @@ export type CredentialMode =
 	/** The real value is placed in the agent's environment. The agent can read and print it. */
 	| 'direct'
 	/**
-	 * The agent sees a placeholder. The sandbox proxy swaps in the real value only on
-	 * HTTPS requests to `injectHosts`. Uses sandbox-runtime credential masking (experimental).
+	 * The agent sees a placeholder. The real value is swapped in outside its reach, only on
+	 * HTTPS requests to `injectHosts`: by the sandbox, or by a credential manager.
 	 */
 	| 'masked';
+
+/** Who masks keys: `sandbox` (the sandbox itself), or the id of a credential manager that can. */
+export type CredentialManagerId = string;
+
+/** Where keys without a saved value come from: `none`, or the id of a credential manager that can look them up. */
+export type KeySourceId = string;
 
 export interface CredentialView {
 	/** Environment variable name, e.g. ANTHROPIC_API_KEY. */
@@ -34,15 +40,25 @@ export interface CredentialInput {
 	value?: string;
 }
 
+/**
+ * What happens to files no rule mentions. Sandboxes differ here more than anywhere else:
+ * sandbox-runtime lets the agent read them, all others hide them.
+ */
+export type ReadMode =
+	/** Not decided: whatever the sandbox does by itself. */
+	| 'auto'
+	/** Hidden, except system folders and the paths the agent is given. */
+	| 'listed'
+	/** Readable, except the hidden paths. A sandbox that shows less is fine. */
+	| 'open';
+
 export interface FilesystemConfig {
+	reads: ReadMode;
 	/** Extra host paths the agent may write (the workspace folder is always writable). */
 	readWrite: string[];
-	/**
-	 * Paths the agent may NOT read. Reads elsewhere are allowed by default
-	 * (this is how sandbox-runtime works: deny-list for reads, allow-list for writes).
-	 */
+	/** Paths the agent may NOT read, whatever `reads` says. */
 	denyRead: string[];
-	/** Paths re-allowed for reading inside a denied region. */
+	/** Extra paths the agent may read, also inside a denied region. */
 	allowRead: string[];
 	/** Paths the agent may never write, even inside writable folders. */
 	denyWrite: string[];
@@ -125,6 +141,12 @@ export interface EnvironmentView {
 	filesystem: FilesystemConfig;
 	network: NetworkConfig;
 	policyFile: PolicyFileConfig;
+	credentialManager: CredentialManagerId;
+	/** Settings only this credential manager understands, by option id. */
+	credentialManagerOptions: Record<string, string>;
+	credentialSource: KeySourceId;
+	/** Settings only this source understands, by option id. */
+	credentialSourceOptions: Record<string, string>;
 	credentials: CredentialView[];
 	createdAt: string;
 	updatedAt: string;
@@ -142,6 +164,12 @@ export interface EnvironmentInput {
 	filesystem: FilesystemConfig;
 	network: NetworkConfig;
 	policyFile: PolicyFileConfig;
+	credentialManager: CredentialManagerId;
+	/** Settings only this credential manager understands, by option id. */
+	credentialManagerOptions: Record<string, string>;
+	credentialSource: KeySourceId;
+	/** Settings only this source understands, by option id. */
+	credentialSourceOptions: Record<string, string>;
 	credentials: CredentialInput[];
 }
 
@@ -173,6 +201,8 @@ export interface AccessReport {
 		canProbe: boolean;
 	};
 	filesystem: {
+		/** What really happens to files no rule mentions. */
+		reads: 'listed' | 'open' | 'unknown';
 		readWrite: AccessEntry[];
 		/** Extra read-only grants. Only used by sandboxes where reads are an allow-list (nono). */
 		readOnly: AccessEntry[];
@@ -192,6 +222,8 @@ export interface AccessReport {
 		direct: AccessEntry[];
 		masked: AccessEntry[];
 		missing: AccessEntry[];
+		/** Set when a credential manager handles the keys. */
+		manager?: { id: CredentialManagerId; label: string; note: string };
 	};
 	/** Where the rules come from. */
 	policy: {
@@ -257,6 +289,7 @@ export interface Capability {
 /** What sandboxes have in common, in the order the UI shows them. */
 export const CAPABILITIES = [
 	['write', 'Limit writes', 'The agent can write only to the folders you list.'],
+	['reads', 'Limit reads', 'The agent can read only system folders and what you list. The rest of this machine is hidden.'],
 	['hide', 'Hide files', 'Hide a file or folder that sits inside one the agent can use, such as .env.'],
 	['protect', 'Protect files', 'Make a file read-only inside a folder the agent can write.'],
 	['offline', 'Network off', 'Cut the agent off from the network completely.'],
@@ -266,6 +299,22 @@ export const CAPABILITIES = [
 	['home', 'Uses your logins', 'The agent sees its own config folder on this machine, so existing logins and settings work.']
 ] as const;
 export type CapabilityId = (typeof CAPABILITIES)[number][0];
+
+/**
+ * How a sandbox behaves where no rule says anything. Two sandboxes can enforce the same rules
+ * and still differ here, so this is what a switch has to point out. In each, the first value
+ * gives the agent less. `access` marks the ones that change what the agent can get at.
+ */
+export const TRAITS = {
+	reads: { label: 'Files you did not list', access: true, values: { listed: 'hidden, except system folders', open: 'readable, except what you hide' } },
+	home: { label: 'Your logins and agent settings', access: true, values: { own: 'not there: the agent has its own home folder', host: "the agent's config folder on this machine is shared" } },
+	processes: { label: 'Other running programs', access: true, values: { hidden: 'hidden', visible: 'visible, by name and command line' } },
+	lan: { label: 'Other devices on your network', access: true, values: { blocked: 'blocked', reachable: 'reachable' } },
+	project: { label: 'Your project', access: false, values: { copy: 'a copy: you bring the changes back yourself', live: 'your real files' } },
+	tools: { label: 'Programs the agent can use', access: false, values: { image: 'only those in its image', host: 'the ones installed on this machine' } }
+} as const;
+export type TraitId = keyof typeof TRAITS;
+export type Traits = { [K in TraitId]?: keyof (typeof TRAITS)[K]['values'] };
 
 export interface SandboxOption {
 	id: string;
@@ -294,6 +343,9 @@ export interface SandboxBackendInfo {
 	/** One sentence: what it is and when to pick it. */
 	summary: string;
 	capabilities: Record<CapabilityId, Capability>;
+	traits: Traits;
+	/** How a credential manager can handle keys for it. Null when it cannot. See `SandboxPlugin.keyProxy`. */
+	pairs: 'own-filter' | 'only-way-out' | null;
 	options: SandboxOption[];
 	/** Things worth knowing before you use it. */
 	quirks: string[];
@@ -318,6 +370,26 @@ export interface SandboxBackendInfo {
 	checks: SystemCheck[];
 }
 
+/** Something that keeps keys away from the agent and works together with a sandbox. */
+export interface CredentialManagerInfo {
+	id: CredentialManagerId;
+	label: string;
+	vendor: string;
+	homepage: string;
+	summary: string;
+	/** True when it can mask keys, false when it only looks them up. */
+	masks: boolean;
+	/** Settings for masking. */
+	options: SandboxOption[];
+	/** Set when it can look keys up. */
+	source?: { summary: string; options: SandboxOption[] };
+	quirks: string[];
+	verified: 'run' | 'config' | 'docs';
+	available: boolean;
+	checks: SystemCheck[];
+	plugin?: string;
+}
+
 /** A sandbox Serebro knows about but has no adapter for, with the reason. */
 export interface CatalogEntry {
 	name: string;
@@ -331,6 +403,7 @@ export interface PluginStatus {
 	file: string;
 	sandboxes: string[];
 	harnesses: string[];
+	credentialManagers?: string[];
 	error?: string;
 }
 
@@ -342,6 +415,59 @@ export interface SandboxFit {
 	ok: boolean;
 	/** Why not, when `ok` is false. */
 	reason?: string;
+}
+
+/** Changes to an environment. Applied with `applyPatch` (patch.ts). */
+export interface EnvironmentPatch {
+	filesystem?: Partial<FilesystemConfig>;
+	network?: Partial<NetworkConfig>;
+	policyFile?: Partial<PolicyFileConfig>;
+	credentialManager?: CredentialManagerId;
+	keyModes?: Record<string, CredentialMode>;
+	dropKeys?: string[];
+}
+
+export interface DifferenceChoice {
+	label: string;
+	/** What picking it does to the agent's access. */
+	effect: 'looser' | 'stricter' | 'same';
+	patch: EnvironmentPatch;
+}
+
+/** One thing that is not the same after a switch. */
+export interface Difference {
+	/** Stable while the form is edited, so a dismissed one stays dismissed. */
+	id: string;
+	kind:
+		/** The environment cannot start until this is settled. */
+		| 'blocked'
+		/** The agent can do more than before. */
+		| 'looser'
+		/** The agent can do less than before. */
+		| 'stricter'
+		/** Works differently. */
+		| 'note';
+	title: string;
+	before?: string;
+	after?: string;
+	choices: DifferenceChoice[];
+	link?: { href: string; label: string };
+}
+
+/** What an environment had before, for comparing. */
+export interface SwitchFrom {
+	sandbox: SandboxChoice;
+	harness: HarnessId;
+	sandboxOptions: Record<string, string>;
+	policyFile: PolicyFileConfig;
+}
+
+export interface SwitchReview {
+	from: { sandbox: string; harness: string };
+	to: { sandbox: string; harness: string };
+	differences: Difference[];
+	/** The rules in the new sandbox's own format. No secrets. Null while it cannot start. */
+	exported: { label: string; content: string } | null;
 }
 
 /** How to start an environment outside Serebro. */
@@ -398,6 +524,7 @@ export interface SystemStatus {
 	/** Checks to show: those of the sandbox `auto` picks, plus general ones. */
 	checks: SystemCheck[];
 	sandboxes: SandboxBackendInfo[];
+	credentialManagers: CredentialManagerInfo[];
 	plugins: PluginStatus[];
 	pluginDir: string;
 	harnesses: HarnessInfo[];

@@ -1,7 +1,8 @@
-// The two interfaces Serebro is built from.
+// The three interfaces Serebro is built from.
 //
-//   SandboxPlugin   turns Serebro's rules into one sandbox's own settings and command line
-//   HarnessPlugin   describes one coding agent: what it needs, how to start it, where its settings are
+//   SandboxPlugin             turns Serebro's rules into one sandbox's own settings and command line
+//   HarnessPlugin             describes one coding agent: what it needs, how to start it, where its settings are
+//   CredentialManagerPlugin   keeps keys away from the agent, in front of any sandbox that lets it
 //
 // Every sandbox works with every agent because neither knows about the other: a sandbox is
 // handed a list of paths, domains, variables and a command, and an agent only fills those in.
@@ -20,7 +21,8 @@ import type {
 	NetworkMode,
 	SandboxKind,
 	SandboxOption,
-	SystemCheck
+	SystemCheck,
+	Traits
 } from '#lib/types.ts';
 
 // ---------- sandboxes ----------
@@ -39,6 +41,8 @@ export interface SandboxSpec {
 	/** A shell file with every variable, keys included. Only the launch script may use it: it is written next to that script. */
 	envFile: string;
 	files: {
+		/** `listed`: hide everything that is not a system folder or listed here. Only set for a sandbox that says it can (`capabilities.reads`). */
+		reads: 'default' | 'listed';
 		readWrite: AccessEntry[];
 		denyRead: AccessEntry[];
 		/** Paths the agent may read even though they are inside a hidden one. */
@@ -63,6 +67,17 @@ export interface SandboxSpec {
 	policyFile?: Record<string, any>;
 	/** The machine's own HTTP proxy, when it has one. */
 	upstreamProxy: { hostPort?: string; hasCredentials: boolean };
+	/**
+	 * Set when a credential manager's proxy sits in front of this sandbox. Its address is only
+	 * known at the start: the commands in the plan can use "$SEREBRO_KEY_PROXY" (host:port) for it,
+	 * and find the usual HTTPS_PROXY and CA variables set. Only for plugins with `keyProxy`.
+	 */
+	keyProxy?: {
+		/** Folder with its certificates. The agent must be able to read it. */
+		certDir: string;
+		/** Variables that hold a placeholder. A sandbox that starts without variables has to pass them on. */
+		names: string[];
+	};
 	/** The real location of a path: `~` expanded, relative to the workspace, symlinks followed. */
 	resolve(p: string): string;
 	/** The same, but the last part is not followed when it is a symlink. */
@@ -125,6 +140,20 @@ export interface SandboxPlugin {
 	/** One sentence: what it is and when to pick it. */
 	summary: string;
 	capabilities: Record<CapabilityId, Capability>;
+	/** What it does where no rule says anything. Shown when an environment moves to or from it. Leave out what you do not know. */
+	traits?: Traits | ((platform: NodeJS.Platform) => Traits);
+	/**
+	 * How it can be paired with a credential manager, if at all. A manager's proxy runs on this
+	 * machine and can reach any address, this machine's localhost included. So something must decide
+	 * which requests get to it or through it:
+	 *
+	 * - `own-filter`: the sandbox's own proxy filters, and passes what it lets through on to
+	 *   `SandboxSpec.keyProxy`.
+	 * - `only-way-out`: the manager filters. The sandbox must then make sure that `SandboxSpec.keyProxy`
+	 *   is the only thing the agent can connect to, by enforcement and not by setting HTTPS_PROXY.
+	 *   This also gives a sandbox that can only turn the network on or off a list of websites.
+	 */
+	keyProxy?: 'own-filter' | 'only-way-out';
 	options?: SandboxOption[];
 	quirks?: string[];
 	/** What its generated settings are called in the UI. */
@@ -147,6 +176,92 @@ export interface SandboxPlugin {
 	chat?: boolean;
 	/** Reads the sandbox's own config back into Serebro's terms. Throws with a readable message. */
 	import?: { label: string; parse(text: string): ImportedRules };
+}
+
+// ---------- credential managers ----------
+
+export interface CredentialSpec {
+	/** Folder for the generated files. The agent can never see it. */
+	dir: string;
+	/** Folder to put certificates in, one new folder per run. The agent can read it. */
+	certDir: string;
+	/** The keys to mask. Each has `file` or `lookUp`. */
+	keys: Array<{
+		name: string;
+		/** Where the real value may be sent. Never empty. */
+		hosts: string[];
+		/** File that holds the value, when it is saved in Serebro. */
+		file?: string;
+		/** Otherwise, a script that prints the value when it is given the name. Run it with /bin/sh. */
+		lookUp?: string;
+	}>;
+	/** Variables the agent gets with their real value. They are in the environment already and must stay there. */
+	direct: string[];
+	options: Record<string, string>;
+	/** Set when the manager must filter: let requests to these hosts through and refuse all others. Only for plugins with `filters`. */
+	network?: { allowed: string[]; denied: string[] };
+	/** True when this machine reaches the internet through a proxy of its own. */
+	behindProxy: boolean;
+	/** Real locations of the folders and files the agent can write. */
+	writable: string[];
+	resolve(p: string): string;
+	stat(p: string): 'file' | 'dir' | 'other' | null;
+	which(binary: string): string | null;
+}
+
+/** Looking up keys that have no value saved in Serebro. */
+export interface KeySourceSpec {
+	options: Record<string, string>;
+	/** Real locations of the folders and files the agent can write. A file with the instructions must not be in one. */
+	writable: string[];
+	resolve(p: string): string;
+	stat(p: string): 'file' | 'dir' | 'other' | null;
+}
+
+export interface KeySourcePlan {
+	/** Shell commands that print the value of the variable named in `$1`, and fail when there is none. They run on this machine, outside the sandbox. */
+	print: string;
+	blocks?: string[];
+	warnings?: string[];
+	/** Its own files the agent must not read. */
+	denyRead?: AccessEntry[];
+}
+
+export interface CredentialPlan {
+	files: GeneratedFile[];
+	/** Reasons it cannot start. */
+	blocks?: string[];
+	warnings?: string[];
+	/**
+	 * Start of a shell command that runs the command after it, which will be the sandbox, with
+	 * placeholders in place of the keys and HTTPS_PROXY pointing at the manager. It also sets
+	 * SEREBRO_KEY_PROXY to the manager's host:port on this machine, and SSL_CERT_FILE and the like
+	 * to a file `all.pem` in a folder of this run in `certDir`.
+	 */
+	wrap: string;
+	/** Its own files the agent must not read. */
+	denyRead?: AccessEntry[];
+	/** One or two sentences for the access panel. */
+	note: string;
+}
+
+export interface CredentialManagerPlugin {
+	id: string;
+	label: string;
+	vendor: string;
+	homepage: string;
+	summary: string;
+	quirks?: string[];
+	verified?: 'run' | 'config' | 'docs';
+	checks(platform: NodeJS.Platform): SystemCheck[];
+	/** Settings for masking. */
+	options?: SandboxOption[];
+	/** True when its proxy can refuse every host that is not in `CredentialSpec.network`. Needed to pair with an `only-way-out` sandbox. */
+	filters?: boolean;
+	/** Masks keys with a proxy. Leave it out if it cannot. Pure apart from looking at the disk. Never gets a key's value, only the file it is in. */
+	compile?(spec: CredentialSpec): CredentialPlan;
+	/** Looks up keys, for example in a vault. Works with every sandbox and every way of masking. Has this, `compile`, or both. */
+	source?: { summary: string; options?: SandboxOption[]; compile(spec: KeySourceSpec): KeySourcePlan };
 }
 
 // ---------- coding agents ----------
@@ -228,4 +343,5 @@ export interface HarnessPlugin {
 export interface SerebroPlugin {
 	sandboxes?: SandboxPlugin[];
 	harnesses?: HarnessPlugin[];
+	credentialManagers?: CredentialManagerPlugin[];
 }

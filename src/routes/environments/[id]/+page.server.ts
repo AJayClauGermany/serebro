@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { formData } from '#lib/server/form-data.ts';
 import { page } from '#lib/server/http.ts';
 import { compileFor } from '#lib/server/policy.ts';
 import { Store } from '#lib/server/store.ts';
@@ -13,7 +14,10 @@ export const load = ({ params }) =>
 			const store = yield* Store;
 			const env = yield* store.getEnvironment(params.id);
 			const compiled = yield* compileFor(env);
+			const { harnesses, sandboxes } = formData(env);
 			return {
+				harnesses,
+				sandboxes,
 				environment: yield* store.toView(env),
 				access: compiled.report,
 				launch: launchView(env, compiled),

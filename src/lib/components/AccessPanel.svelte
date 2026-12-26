@@ -18,7 +18,7 @@
 
 {#snippet entries(list: AccessEntry[], empty: string)}
 	{#if list.length === 0}
-		<li class="muted small">{empty}</li>
+		{#if empty}<li class="muted small">{empty}</li>{/if}
 	{:else}
 		{#each list as e (e.value)}
 			<li>
@@ -69,12 +69,17 @@
 				<div class="label ok">Can read</div>
 				<ul>{@render entries(report.filesystem.readOnly, '')}</ul>
 			{/if}
+			{#if report.filesystem.reads === 'open'}
+				<div class="label ok">Can also read</div>
+				<ul><li class="text">Everything else on this machine, except what is listed below</li></ul>
+			{/if}
 			<div class="label bad">Cannot read</div>
 			<ul>
-				{@render entries(report.filesystem.denyRead, 'Nothing extra')}
+				{#if report.filesystem.reads === 'listed'}<li class="text">Everything on this machine that is not listed here, except system folders</li>{/if}
+				{@render entries(report.filesystem.denyRead, report.filesystem.reads === 'listed' ? '' : 'Nothing extra')}
 			</ul>
 			{#if report.filesystem.allowRead.length}
-				<div class="label ok">{report.sandbox.id === 'srt' ? 'Re-allowed for reading' : 'Can read, extra'}</div>
+				<div class="label ok">Can read, extra</div>
 				<ul>{@render entries(report.filesystem.allowRead, '')}</ul>
 			{/if}
 			<div class="label bad">Never writable</div>
@@ -108,6 +113,7 @@
 			<ul>{@render entries(report.credentials.direct, 'None')}</ul>
 			<div class="label ok">Masked (placeholder only)</div>
 			<ul>{@render entries(report.credentials.masked, 'None')}</ul>
+			{#if report.credentials.manager}<p class="small muted">{report.credentials.manager.note}</p>{/if}
 			{#if report.credentials.missing.length}
 				<div class="label">Not set</div>
 				<ul>{@render entries(report.credentials.missing, '')}</ul>
@@ -138,6 +144,7 @@
 	.label.bad::before { content: '✖ '; color: var(--bad); }
 	ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 	li { border-left: 4px solid var(--line); padding: 2px 8px; word-break: break-all; }
+	li.text { word-break: normal; font-size: 0.9rem; }
 	.src { font: 700 0.65rem var(--sans); text-transform: uppercase; border: 1px solid var(--line); padding: 0 4px; margin-left: 6px; color: var(--muted); }
 	.note { font-size: 0.8rem; color: var(--muted); word-break: normal; }
 	.warnlist { display: flex; flex-direction: column; gap: 6px; border-bottom: 2px solid var(--line); }

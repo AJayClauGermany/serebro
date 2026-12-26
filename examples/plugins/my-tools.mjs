@@ -29,9 +29,13 @@ export default ({ planMounts, line, which }) => ({
 			// Be honest here: "no" is what you get for anything left out.
 			capabilities: {
 				write: { support: 'yes' },
+				reads: { support: 'yes', note: 'Always' },
 				offline: { support: 'yes' },
 				domains: { support: 'yes' }
 			},
+			// What it does where no rule says anything. Serebro compares these when an environment
+			// moves to or from another sandbox. Leave out what you do not know.
+			traits: { reads: 'listed', home: 'host', processes: 'hidden', project: 'live', tools: 'image' },
 			checks: () => [{ name: 'my-box', ok: !!which('my-box'), detail: which('my-box') ?? 'not found', fix: 'Install my-box' }],
 			// Pure: the same rules always give the same plan. Nothing is run here.
 			compile(spec) {
