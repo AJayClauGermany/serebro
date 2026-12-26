@@ -3,6 +3,7 @@
 	import AccessPanel from '#lib/components/AccessPanel.svelte';
 	import LaunchPanel from '#lib/components/LaunchPanel.svelte';
 	import PolicyEditor from '#lib/components/PolicyEditor.svelte';
+	import SwitchPanel from '#lib/components/SwitchPanel.svelte';
 	import type { ProbeResult } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
@@ -77,6 +78,8 @@
 				</div>
 				{#if noChat}<div class="small muted">{noChat}</div>{/if}
 			</section>
+
+			{#key env.updatedAt}<SwitchPanel {env} harnesses={data.harnesses} sandboxes={data.sandboxes} />{/key}
 
 			{#key data.access.hash}<LaunchPanel envId={env.id} view={data.launch} blocked={!!data.access.blocked} />{/key}
 

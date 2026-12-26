@@ -102,7 +102,7 @@ export function compileNonoProfile(input: NonoPolicyInput): NonoPolicy {
 	// ---- credentials ----
 	for (const name of input.maskedCredentials) {
 		unenforceable.push(
-			`${name} cannot be masked: Serebro does not support credential masking with nono yet. Use sandbox-runtime, or switch the credential to direct.`
+			`${name} cannot be masked: nono cannot do that by itself. Pick a credential manager, use sandbox-runtime, or switch the credential to direct.`
 		);
 	}
 

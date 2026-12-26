@@ -12,6 +12,7 @@ export function formData(env?: StoredEnvironment) {
 	return {
 		harnesses: lostAgent ? [...system.harnesses, harnessInfo(getHarness(env.harness))] : system.harnesses,
 		sandboxes: lostSandbox ? [...system.sandboxes, { ...describeSandbox(getSandbox(env.sandbox)), available: false }] : system.sandboxes,
+		credentialManagers: system.credentialManagers,
 		defaults: { denyRead: RECOMMENDED_DENY_READ, denyWrite: RECOMMENDED_DENY_WRITE, packageDomains: PACKAGE_MANAGER_DOMAINS }
 	};
 }

@@ -4,31 +4,41 @@
 	import type {
 		AccessReport,
 		ApprovalMode,
+		CredentialManagerInfo,
 		CredentialMode,
+		EnvironmentPatch,
 		EnvironmentView,
 		HarnessId,
 		HarnessInfo,
 		ImportedRules,
 		NetworkMode,
+		ReadMode,
 		SandboxBackendInfo,
 		SandboxChoice,
-		SandboxFit
+		SandboxFit,
+		SwitchFrom,
+		SwitchReview
 	} from '#lib/types.ts';
-	import { APPROVAL } from '#lib/client.ts';
+	import { APPROVAL, modelAfter } from '#lib/client.ts';
+	import { applyPatch } from '#lib/patch.ts';
 	import AccessPanel from './AccessPanel.svelte';
 	import ImportRules from './ImportRules.svelte';
 	import ListEditor from './ListEditor.svelte';
+	import OptionFields from './OptionFields.svelte';
 	import SandboxPicker from './SandboxPicker.svelte';
 	import Section from './Section.svelte';
+	import Review from './SwitchReview.svelte';
 
 	let {
 		harnesses,
 		sandboxes,
+		credentialManagers,
 		existing = null,
 		defaults
 	}: {
 		harnesses: HarnessInfo[];
 		sandboxes: SandboxBackendInfo[];
+		credentialManagers: CredentialManagerInfo[];
 		existing?: EnvironmentView | null;
 		defaults: { denyRead: string[]; denyWrite: string[]; packageDomains: string[] };
 	} = $props();
@@ -50,6 +60,7 @@
 	let workspace = $state(init?.workspace ?? '');
 	let harness = $state<HarnessId>(init?.harness ?? 'claude-code');
 	let model = $state(init?.model ?? seedHarnesses.find((h) => h.id === 'claude-code')?.defaultModel ?? '');
+	let reads = $state<ReadMode>(init?.filesystem.reads ?? 'auto');
 	let readWrite = $state<string[]>(init?.filesystem.readWrite ?? []);
 	let denyRead = $state<string[]>(init?.filesystem.denyRead ?? [...seedDefaults.denyRead]);
 	let allowRead = $state<string[]>(init?.filesystem.allowRead ?? []);
@@ -63,6 +74,9 @@
 	let sandbox = $state<SandboxChoice>(init?.sandbox ?? 'auto');
 	// The sandbox that will actually run: the chosen one, or the one "auto" picks on this machine.
 	const backend = $derived(sandboxes.find((b) => (sandbox === 'auto' ? b.preferred : b.id === sandbox)) ?? sandboxes[0]);
+	const unlistedReads = $derived(
+		backend.traits.reads === 'open' ? 'it lets the agent read them' : backend.traits.reads === 'listed' ? 'it hides them, except system folders' : 'it does not say what that is'
+	);
 	let sandboxOptions = $state<Record<string, string>>({ ...init?.sandboxOptions });
 	let approval = $state<ApprovalMode>(init?.approval ?? 'auto');
 	// Some sandboxes cannot protect a file inside a writable folder, and the pre-filled "never
@@ -81,6 +95,12 @@
 	let policyMode = $state(init?.policyFile.mode ?? 'auto');
 	let policyPath = $state(init?.policyFile.path ?? '');
 	let addAgentNeeds = $state(init?.policyFile.addAgentNeeds ?? true);
+	let credentialManager = $state(init?.credentialManager ?? 'sandbox');
+	let credentialManagerOptions = $state<Record<string, string>>({ ...init?.credentialManagerOptions });
+	const manager = $derived(credentialManagers.find((m) => m.masks && m.id === credentialManager));
+	let credentialSource = $state(init?.credentialSource ?? 'none');
+	let credentialSourceOptions = $state<Record<string, string>>({ ...init?.credentialSourceOptions });
+	const source = $derived(credentialManagers.find((m) => m.source && m.id === credentialSource));
 	let credentials = $state<CredRow[]>(
 		init?.credentials.map((c) => ({ ...c, value: '' })) ??
 			[{ name: 'ANTHROPIC_API_KEY', mode: 'direct', injectHosts: [], value: '', hasValue: false, hint: '' }]
@@ -90,6 +110,11 @@
 	let error = $state('');
 	let report = $state<AccessReport | null>(null);
 	let fit = $state<SandboxFit[]>([]);
+	/** What to compare with: the saved environment, or the file the rules were imported from. */
+	let from = $state.raw<SwitchFrom | null>(
+		init && { sandbox: init.sandbox, harness: init.harness, sandboxOptions: init.sandboxOptions, policyFile: init.policyFile }
+	);
+	let review = $state.raw<SwitchReview | null>(null);
 	let openSection = $state<Record<string, boolean>>({ sandbox: !init, import: false, policy: false, files: false, network: false, creds: !init });
 	const fileInUse = $derived(report && report.policy.source !== 'form' ? report.policy : null);
 
@@ -101,7 +126,7 @@
 		const prev = current;
 		harness = id;
 		const next = harnesses.find((h) => h.id === id)!;
-		if (!model || prev.models.includes(model) || model === prev.defaultModel) model = next.defaultModel;
+		model = modelAfter(model, prev, next);
 		// Offer the agent's usual key if no credential rows match it yet.
 		for (const env of next.credentialEnv) {
 			if (!credentials.some((c) => c.name === env)) {
@@ -115,6 +140,7 @@
 
 	function fillFrom(id: string, rules: ImportedRules) {
 		if (rules.workspace && !workspace) workspace = rules.workspace;
+		reads = rules.filesystem.reads;
 		readWrite = rules.filesystem.readWrite.filter((p) => p !== workspace);
 		denyRead = rules.filesystem.denyRead;
 		allowRead = rules.filesystem.allowRead;
@@ -135,7 +161,22 @@
 		sandbox = id;
 		sandboxOptions = { ...rules.options };
 		policyMode = 'off';
+		from = { sandbox: id, harness, sandboxOptions: { ...rules.options }, policyFile: { mode: 'off', path: '', addAgentNeeds } };
 		Object.assign(openSection, { files: true, network: true });
+	}
+
+	/** Use a choice from the list of differences. */
+	function pick(patch: EnvironmentPatch) {
+		const next = applyPatch(payload(), patch);
+		({ reads, readWrite, denyRead, allowRead, denyWrite } = next.filesystem);
+		if (patch.filesystem) editedDenyWrite = true;
+		({ allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding } = next.network);
+		networkMode = next.network.mode;
+		policyMode = next.policyFile.mode;
+		credentialManager = next.credentialManager;
+		credentials = credentials
+			.filter((c) => !patch.dropKeys?.includes(c.name))
+			.map((c) => ({ ...c, mode: patch.keyModes?.[c.name] ?? c.mode }));
 	}
 
 	function payload() {
@@ -148,10 +189,14 @@
 			sandbox,
 			sandboxOptions,
 			approval,
-			filesystem: { readWrite, denyRead, allowRead, denyWrite },
+			filesystem: { reads, readWrite, denyRead, allowRead, denyWrite },
 			network: { mode: networkMode, allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding },
 			// Policy files are sandbox-runtime files. Other sandboxes refuse to run unless they are off.
-			policyFile: { mode: backend.policyFiles ? policyMode : 'off', path: policyPath, addAgentNeeds },
+			policyFile: { mode: backend.policyFiles ? policyMode : ('off' as const), path: policyPath, addAgentNeeds },
+			credentialManager,
+			credentialManagerOptions,
+			credentialSource,
+			credentialSourceOptions,
 			credentials: credentials.map((c) => ({
 				name: c.name,
 				mode: c.mode,
@@ -163,14 +208,14 @@
 
 	// Live preview: recompile the policy on the server whenever the form changes.
 	$effect(() => {
-		const body = JSON.stringify(payload());
+		const body = JSON.stringify({ ...payload(), ...(from ? { from } : {}) });
 		let current = true;
 		const t = setTimeout(async () => {
 			const res = await fetch('/api/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
 			if (!res.ok) return;
 			const preview = await res.json();
 			// A slow answer about an older version of the form must not replace a newer one.
-			if (current) ({ report, fit } = preview);
+			if (current) ({ report, fit, review } = preview);
 		}, 250);
 		return () => {
 			current = false;
@@ -233,7 +278,7 @@
 			? 'None'
 			: credentials
 					.filter((c) => c.name)
-					.map((c) => `${c.name}${c.mode === 'masked' ? ' (masked)' : ''}${c.value || c.hasValue ? '' : ' — not set'}`)
+					.map((c) => `${c.name}${c.mode === 'masked' ? ' (masked)' : ''}${c.value || c.hasValue ? '' : source ? ` (from ${source.label})` : ' — not set'}`)
 					.join(' · ')
 	);
 </script>
@@ -350,12 +395,23 @@
 		<Section title="Files" summary={fsSummary} bind:open={openSection.files}>
 			<div class="small muted">
 				{#if backend.kind === 'process'}
-					{backend.id === 'srt' ? 'Reads are allowed everywhere except hidden paths.' : 'Reads are limited to system folders and the paths granted here.'}
 					Writes are blocked everywhere except writable paths.
 				{:else}
 					Only the workspace and the paths granted here are in the sandbox. Nothing else on this machine is.
 				{/if}
 				Use absolute paths or <code>~/…</code>.
+			</div>
+			<div class="field-block">
+				<h3>Files you do not list</h3>
+				<p class="small muted">Sandboxes differ here. Pick one of the last two to get the same in every sandbox.</p>
+				{#each [['auto', `Whatever ${backend.label} does`, unlistedReads], ['listed', 'Hide them', 'the agent sees only system folders and what you list'], ['open', 'Let the agent read them', 'except the hidden paths below']] as [id, label, help]}
+					<label class="check">
+						<input type="radio" name="reads" bind:group={reads} value={id} />
+						<span><strong>{label}</strong>: {help}</span>
+					</label>
+				{/each}
+				{#if reads === 'listed' && backend.capabilities.reads.support === 'no'}<div class="notice small">{backend.label} cannot do this, so it will not start with this setting.</div>{/if}
+				{#if reads === 'open' && backend.traits.reads === 'listed'}<div class="notice small">{backend.label} always hides them. List what the agent needs under "Extra readable folders".</div>{/if}
 			</div>
 			<div class="field-block">
 				<h3>Extra writable folders</h3>
@@ -369,7 +425,8 @@
 				<ListEditor bind:items={denyRead} placeholder="~/Documents" addLabel="Hide" />
 			</div>
 			<div class="field-block">
-				<h3>{backend.id === 'srt' ? 'Re-allow reading inside a hidden folder' : 'Extra readable folders'}</h3>
+				<h3>Extra readable folders</h3>
+				<p class="small muted">Also works for a folder inside a hidden one.</p>
 				<ListEditor bind:items={allowRead} placeholder="~/Documents/specs" />
 			</div>
 			<div class="field-block">
@@ -423,8 +480,56 @@
 			<div class="small muted">
 				Passed to the agent as environment variables. Values are stored on this server only and never shown again.
 				<strong>Direct</strong>: the agent can read the real value. <strong>Masked</strong>: the agent sees a placeholder,
-				and the sandbox swaps in the real value only on HTTPS requests to the hosts you list.
-				{#if backend.capabilities.masking.support === 'no'}<strong>{backend.label} cannot mask keys.</strong>{/if}
+				and the real value is swapped in only on HTTPS requests to the hosts you list.
+			</div>
+			<div class="field-block">
+				<h3>Who masks the keys</h3>
+				<label class="check">
+					<input type="radio" name="manager" bind:group={credentialManager} value="sandbox" />
+					<span><strong>The sandbox</strong>: {backend.capabilities.masking.support === 'no' ? `${backend.label} cannot mask keys by itself` : `${backend.label} does it`}</span>
+				</label>
+				{#each credentialManagers.filter((m) => m.masks) as m (m.id)}
+					<label class="check">
+						<input type="radio" name="manager" bind:group={credentialManager} value={m.id} />
+						<span>
+							<strong>{m.label}</strong>: {m.summary}
+							{#if !m.available}<span class="tag bad">not installed</span>{/if}
+							{#if !backend.pairs}<span class="tag bad">not with {backend.label}</span>{/if}
+							{#if backend.pairs === 'only-way-out' && backend.capabilities.domains.support === 'no'}
+								With {backend.label} it also limits which websites the agent can reach, even without any key.
+							{/if}
+						</span>
+					</label>
+				{/each}
+				{#if manager}
+					{#each manager.checks.filter((c) => !c.ok) as c}<div class="notice small"><strong>{c.name}</strong>: {c.detail}.{#if c.fix}{' '}Fix: <code>{c.fix}</code>{/if}</div>{/each}
+					<OptionFields fields={manager.options} bind:values={credentialManagerOptions} />
+				{:else if credentialManager !== 'sandbox'}
+					<div class="notice small">Serebro does not know "{credentialManager}". Put back its plugin, or pick another.</div>
+				{/if}
+			</div>
+			<div class="field-block">
+				<h3>Keys you leave without a value</h3>
+				<label class="check">
+					<input type="radio" name="source" bind:group={credentialSource} value="none" />
+					<span><strong>Leave them out</strong>: the agent does not get them</span>
+				</label>
+				{#each credentialManagers.filter((m) => m.source) as m (m.id)}
+					<label class="check">
+						<input type="radio" name="source" bind:group={credentialSource} value={m.id} />
+						<span>
+							<strong>{m.label}</strong>: {m.source!.summary}
+							{#if !m.available}<span class="tag bad">not installed</span>{/if}
+						</span>
+					</label>
+				{/each}
+				{#if source}
+					{#each source.checks.filter((c) => !c.ok) as c}<div class="notice small"><strong>{c.name}</strong>: {c.detail}.{#if c.fix}{' '}Fix: <code>{c.fix}</code>{/if}</div>{/each}
+					<div class="small muted">It looks each key up by its variable name when the agent starts. Serebro does not save the value. It also cannot hide it in a chat if the agent prints it, so mask it.</div>
+					<OptionFields fields={source.source!.options} bind:values={credentialSourceOptions} />
+				{:else if credentialSource !== 'none'}
+					<div class="notice small">Serebro cannot look keys up with "{credentialSource}". Put back its plugin, or pick another.</div>
+				{/if}
 			</div>
 			{#each credentials as c, i (i)}
 				<div class="cred">
@@ -433,7 +538,7 @@
 						<input
 							type="password"
 							bind:value={c.value}
-							placeholder={c.hasValue ? `saved ${c.hint} — leave blank to keep` : 'value'}
+							placeholder={c.hasValue ? `saved ${c.hint} — leave blank to keep` : source ? `empty: looked up with ${source.label}` : 'value'}
 							aria-label="Value for {c.name}"
 							autocomplete="off"
 						/>
@@ -467,7 +572,8 @@
 		</div>
 	</form>
 
-	<aside class="side">
+	<aside class="side stack">
+		{#if review}<div class="box pad"><Review {review} onpick={pick} /></div>{/if}
 		<AccessPanel {report} />
 	</aside>
 </div>

@@ -20,17 +20,16 @@ The panel titled **What the agent can touch** appears beside the environment for
 | **Files** | Can read + write | The agent can read and change files here. |
 | | Can read | Read-only paths the agent needs in order to start, such as its own program files and certificates. Mostly seen with nono. |
 | | Cannot read | Hidden from the agent. |
-| | Re-allowed for reading | sandbox-runtime. Readable although a parent folder is hidden. |
-| | Can read, extra | Other sandboxes. Folders you added under **Extra readable folders**. |
+| | Can read, extra | Folders you added under **Extra readable folders**, also inside a hidden one. |
 | | Never writable | Cannot be changed, even inside a writable folder. Still readable. |
 | **Network** | Can connect to | The only domains the agent can reach. It can also say **Any website** or **Nothing: no network access**. |
 | | Always blocked | Blocked even if an allowed wildcard matches. |
 | | Local ports | sandbox-runtime and nono. Whether the agent can start programs that listen on a port. |
 | **Credentials** | Readable by the agent | Direct keys. The agent can see the real value. |
-| | Masked (placeholder only) | Masked keys. The agent sees a placeholder. |
+| | Masked (placeholder only) | Masked keys. The agent sees a placeholder. With a credential manager, a line below says which one and what it does. |
 | | Not set | Keys with no saved value, and keys this agent usually needs that are not on the list. |
 
-The sentence under **Files** says what happens to every path not listed. With sandbox-runtime: readable but not writable. With nono: only system folders are readable, and nothing is writable. With a container or virtual machine: nothing else from this machine is there at all.
+The sentence under **Files** says what happens to every path not listed. With sandbox-runtime: readable but not writable, or hidden if you chose **Hide them**. With nono: only system folders are readable, and nothing is writable. With a container or virtual machine: nothing else from this machine is there at all.
 
 **Your logins on this machine are not in the sandbox** means the agent has a home folder of its own. Give it a key, or log in there.
 
@@ -54,7 +53,7 @@ At the bottom, **Raw …** shows the exact configuration given to the sandbox, i
 
 ## Sandbox checks
 
-**Run checks** on the environment page runs harmless commands inside the sandbox and compares each result with what the rules say should happen. It works with sandbox-runtime, nono, Docker, Podman, Apple container and microsandbox. With a container, the first run also builds the image.
+**Run checks** on the environment page runs harmless commands inside the sandbox and compares each result with what the rules say should happen. It works with sandbox-runtime, nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, microsandbox and smolvm. With a container, the first run also builds the image.
 
 Each row shows the check, what was **expected** (`allowed` or `blocked`) and the **result**: `pass` when the outcome matched, `FAIL` when it did not. Click **output** under a check to see what the command printed.
 

@@ -114,6 +114,7 @@ export const sbx: SandboxPlugin = {
 	summary: 'A virtual machine per project, made for coding agents. It has its own Docker inside, so the agent can build and run containers.',
 	capabilities: {
 		write: { support: 'yes' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'no', note: 'Shares whole folders' },
 		protect: { support: 'yes', note: 'Paths that exist when it is created' },
 		offline: { support: 'yes' },
@@ -122,6 +123,7 @@ export const sbx: SandboxPlugin = {
 		ports: { support: 'yes' },
 		home: { support: 'no', note: 'Its own home folder' }
 	},
+	traits: { reads: 'listed', home: 'own', processes: 'hidden', project: 'live', tools: 'image' },
 	options: [
 		{
 			id: 'globalDeny',
@@ -228,7 +230,7 @@ export function importMicrosandbox(text: string): ImportedRules {
 	const allowed = strings(n.allow);
 	ignored.push(...others(n, ['policy', 'allow', 'deny', 'ports', 'tls'], 'network.'));
 	return {
-		filesystem: { readWrite, denyRead: [], allowRead, denyWrite: [] },
+		filesystem: { reads: 'listed', readWrite, denyRead: [], allowRead, denyWrite: [] },
 		network: { mode: n.policy === 'none' ? 'none' : allowed.length ? 'limited' : 'open', allowedDomains: allowed, deniedDomains: strings(n.deny), allowLocalBinding: true },
 		credentials: Object.entries(record(doc.secrets)).map(([name, s]) => ({ name, mode: 'masked' as const, injectHosts: strings(record(s).allow) })),
 		options: Object.fromEntries((['image', 'cpus', 'memory'] as const).flatMap((k) => (doc[k] ? [[k, String(doc[k])]] : []))),
@@ -246,6 +248,7 @@ export const microsandbox: SandboxPlugin = {
 	summary: 'A virtual machine that starts in a moment, with website limits and key masking built in.',
 	capabilities: {
 		write: { support: 'yes' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'no', note: 'Shares whole folders' },
 		protect: { support: 'no', note: 'Shares whole folders' },
 		offline: { support: 'yes' },
@@ -254,6 +257,7 @@ export const microsandbox: SandboxPlugin = {
 		ports: { support: 'yes' },
 		home: { support: 'no', note: 'Its own home folder' }
 	},
+	traits: { reads: 'listed', home: 'own', processes: 'hidden', lan: 'blocked', project: 'live', tools: 'image' },
 	options: [
 		IMAGE_OPTION,
 		{ id: 'ports', label: 'Published ports', type: 'text', default: '', placeholder: '3000, 8080:80', help: 'Ports inside the sandbox to open on this machine (localhost only).' },
@@ -300,6 +304,7 @@ function compileBrig(spec: SandboxSpec): SandboxPlan {
 	const forwarded = [...spec.credentials.direct, ...Object.keys(spec.env)];
 	const ref = `${agent}@${spec.name}`;
 	const args = [ref, spec.workspace, '--network', off ? 'offline' : 'isolated', ...ports.flatMap((p) => ['--publish', p])];
+	if (spec.options.memory && !/^\d+$/.test(spec.options.memory)) blocks.push(`Memory must be a number of MB, like 8192, not ${spec.options.memory}.`);
 	if (spec.options.memory) args.push('--mem', spec.options.memory);
 	return {
 		settings: usesPolicy ? content : { network: off ? 'offline' : 'isolated' },
@@ -331,7 +336,7 @@ export function importBrig(text: string): ImportedRules {
 	const names = (v: unknown) => hosts(v).flatMap((x) => (typeof x.host === 'string' ? [x.host] : []));
 	const ranges = [...hosts(e.allow), ...hosts(e.deny)].flatMap((x) => (x.cidr ? [`egress ${x.cidr}`] : []));
 	return {
-		filesystem: { readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
+		filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 		network: {
 			mode: e.default === 'allow' ? 'open' : names(e.allow).length ? 'limited' : 'none',
 			allowedDomains: names(e.allow),
@@ -354,6 +359,7 @@ export const brig: SandboxPlugin = {
 	summary: 'Runs an agent with only your project, in a virtual machine (macOS) or container (Linux), with a home folder per session.',
 	capabilities: {
 		write: { support: 'yes', note: 'Only the project folder' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'no', note: 'Shares the whole project' },
 		protect: { support: 'no', note: 'Shares the whole project' },
 		offline: { support: 'yes' },
@@ -362,6 +368,7 @@ export const brig: SandboxPlugin = {
 		ports: { support: 'yes' },
 		home: { support: 'no', note: 'Its own home folder' }
 	},
+	traits: { reads: 'listed', home: 'own', processes: 'hidden', project: 'live', tools: 'image' },
 	options: [
 		{ id: 'ports', label: 'Published ports', type: 'text', default: '', placeholder: '3000, 8080:80' },
 		{ id: 'memory', label: 'Memory (MB)', type: 'text', default: '', placeholder: '8192' }
@@ -452,7 +459,7 @@ export function importOpenShell(text: string): ImportedRules {
 	}
 	const mine = (list: unknown) => strings(list).filter((p) => ![...OPENSHELL_READ_ONLY, ...OPENSHELL_READ_WRITE, '/sandbox'].includes(p));
 	return {
-		filesystem: { readWrite: mine(f.read_write), denyRead: [], allowRead: mine(f.read_only), denyWrite: [] },
+		filesystem: { reads: 'listed', readWrite: mine(f.read_write), denyRead: [], allowRead: mine(f.read_only), denyWrite: [] },
 		network: { mode: domains.size ? 'limited' : 'none', allowedDomains: [...domains], deniedDomains: [], allowLocalBinding: true },
 		credentials: [],
 		options: {},
@@ -470,6 +477,7 @@ export const openshell: SandboxPlugin = {
 	summary: 'Runs agents behind a gateway with a detailed policy, on this machine or a shared one. Works on a copy of your project.',
 	capabilities: {
 		write: { support: 'yes', note: 'A copy of the project' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'no', note: 'Copies the whole project' },
 		protect: { support: 'no', note: 'Your own files are never changed directly' },
 		offline: { support: 'yes' },
@@ -478,6 +486,7 @@ export const openshell: SandboxPlugin = {
 		ports: { support: 'yes' },
 		home: { support: 'no', note: 'Its own home folder' }
 	},
+	traits: { reads: 'listed', home: 'own', processes: 'hidden', project: 'copy', tools: 'image' },
 	options: [IMAGE_OPTION, { id: 'user', label: 'User in the image', type: 'text', default: 'node', help: 'OpenShell refuses to run as root.' }],
 	quirks: ['Needs an OpenShell gateway running.', 'Changes stay in the sandbox until you download them.'],
 	settingsLabel: 'OpenShell policy',

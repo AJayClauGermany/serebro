@@ -14,7 +14,7 @@ describe('decodeEnvironmentInput', () => {
 			});
 			expect(input.name).toBe('Demo');
 			expect(input.model).toBe('default');
-			expect(input.filesystem).toEqual({ readWrite: [], denyRead: ['~/.ssh'], allowRead: [], denyWrite: [] });
+			expect(input.filesystem).toEqual({ reads: 'auto', readWrite: [], denyRead: ['~/.ssh'], allowRead: [], denyWrite: [] });
 			expect(input).toMatchObject({ sandbox: 'auto', sandboxOptions: {}, approval: 'auto' });
 			expect(input.network).toEqual({
 				mode: 'limited',

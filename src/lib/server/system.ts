@@ -5,6 +5,7 @@ import type { SystemCheck, SystemStatus } from '#lib/types.ts';
 import { listHarnesses } from './harnesses.ts';
 import { PLUGIN_DIR, pluginStatuses } from './plugins/load.ts';
 import { DATA_DIR } from './config.ts';
+import { credentialManagers } from './credential-managers.ts';
 import { sandboxBackends } from './sandbox-backends.ts';
 
 export function systemStatus(): SystemStatus {
@@ -21,6 +22,7 @@ export function systemStatus(): SystemStatus {
 	const checks = [node, ...preferred.checks];
 	return {
 		platform: os.platform(),
+		credentialManagers: credentialManagers(),
 		ready: node.ok && sandboxes.some((b) => b.available),
 		checks,
 		sandboxes,

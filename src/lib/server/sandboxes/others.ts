@@ -69,6 +69,7 @@ export const asb: SandboxPlugin = {
 	summary: 'A one-word wrapper that runs an npm-based agent in Docker or Podman, with your existing login.',
 	capabilities: {
 		write: { support: 'yes', note: 'Always shares ~/.config too' },
+		reads: { support: 'yes', note: 'Always, but shares ~/.config' },
 		hide: { support: 'no', note: 'Shares whole folders' },
 		protect: { support: 'no', note: 'Shares whole folders' },
 		offline: { support: 'yes' },
@@ -77,6 +78,7 @@ export const asb: SandboxPlugin = {
 		ports: { support: 'no', note: 'Ports are not opened on this machine' },
 		home: { support: 'yes' }
 	},
+	traits: { reads: 'listed', home: 'host', processes: 'hidden', lan: 'reachable', project: 'live', tools: 'image' },
 	options: [
 		{ id: 'mode', label: 'Runs on', type: 'select', default: 'docker', choices: [{ value: 'docker', label: 'Docker' }, { value: 'podman', label: 'Podman' }] },
 		{ id: 'image', label: 'Image', type: 'text', default: '', placeholder: "asb's own" }
@@ -150,7 +152,7 @@ function compileVercel(spec: SandboxSpec): SandboxPlan {
 
 export function importVercel(text: string): ImportedRules {
 	const p = JSON.parse(text) as unknown;
-	const none = { readWrite: [], denyRead: [], allowRead: [], denyWrite: [] };
+	const none = { reads: 'auto' as const, readWrite: [], denyRead: [], allowRead: [], denyWrite: [] };
 	const rules = (mode: 'open' | 'none' | 'limited', allowedDomains: string[], ignored: string[]): ImportedRules => ({
 		filesystem: none,
 		network: { mode, allowedDomains, deniedDomains: [], allowLocalBinding: true },
@@ -178,6 +180,7 @@ export const vercel: SandboxPlugin = {
 	summary: "A virtual machine in Vercel's cloud, working on a copy of your project. Nothing runs on this machine.",
 	capabilities: {
 		write: { support: 'yes', note: 'A copy of the project' },
+		reads: { support: 'yes', note: 'Always' },
 		hide: { support: 'no', note: 'Copies the whole project' },
 		protect: { support: 'no', note: 'Your own files are never changed directly' },
 		offline: { support: 'yes' },
@@ -186,6 +189,7 @@ export const vercel: SandboxPlugin = {
 		ports: { support: 'yes', note: 'Inside the sandbox' },
 		home: { support: 'no', note: 'Its own home folder' }
 	},
+	traits: { reads: 'listed', home: 'own', processes: 'hidden', lan: 'blocked', project: 'copy', tools: 'image' },
 	options: [
 		{ id: 'timeout', label: 'Time limit', type: 'text', default: '1h', placeholder: '1h' },
 		{ id: 'vcpus', label: 'CPUs', type: 'text', default: '', placeholder: '4' }

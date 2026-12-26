@@ -10,10 +10,11 @@ import type {
 	CredentialInput,
 	EnvironmentInput,
 	EnvironmentView,
+	SandboxOption,
 	SessionView
 } from '#lib/types.ts';
 import { InvalidInput } from './errors.ts';
-import { findHarness, findSandbox } from './plugins/registry.ts';
+import { findCredentialManager, findHarness, findSandbox } from './plugins/registry.ts';
 
 const List = Schema.mutable(Schema.Array(Schema.String));
 /** Make a struct key optional, using `value` when it is missing. */
@@ -27,6 +28,7 @@ const CredentialMode = Schema.Literals(['direct', 'masked']);
 const PolicyFileMode = Schema.Literals(['auto', 'custom', 'off']);
 const NetworkMode = Schema.Literals(['limited', 'open', 'none']);
 const ApprovalMode = Schema.Literals(['ask', 'edits', 'auto']);
+const ReadMode = Schema.Literals(['auto', 'listed', 'open']);
 const Options = Schema.Record(Schema.String, Schema.String);
 
 // ---------- stored data ----------
@@ -38,6 +40,8 @@ export const StoredCredential = Schema.Struct({
 });
 
 const FilesystemConfig = Schema.Struct({
+	// Missing in environments from before there was a choice.
+	reads: withDefault(ReadMode, 'auto'),
 	readWrite: List,
 	denyRead: List,
 	allowRead: List,
@@ -76,6 +80,11 @@ export const StoredEnvironment = Schema.Struct({
 	network: NetworkConfig,
 	// Environments saved before policy files existed have no `policyFile`.
 	policyFile: withDefault(PolicyFileConfig, { ...DEFAULT_POLICY_FILE }),
+	// Environments saved before credential managers existed have none of these.
+	credentialManager: withDefault(Id, 'sandbox'),
+	credentialManagerOptions: withDefault(Options, {}),
+	credentialSource: withDefault(Id, 'none'),
+	credentialSourceOptions: withDefault(Options, {}),
 	credentials: Schema.mutable(Schema.Array(StoredCredential)),
 	createdAt: Schema.String,
 	updatedAt: Schema.String
@@ -117,7 +126,7 @@ const EnvironmentInputSchema = Schema.Struct({
 	sandboxOptions: withDefault(Options, {}),
 	approval: withDefault(ApprovalMode, 'auto'),
 	filesystem: withDefault(
-		Schema.Struct({ readWrite: InputList, denyRead: InputList, allowRead: InputList, denyWrite: InputList }),
+		Schema.Struct({ reads: withDefault(ReadMode, 'auto'), readWrite: InputList, denyRead: InputList, allowRead: InputList, denyWrite: InputList }),
 		{}
 	),
 	network: withDefault(
@@ -141,6 +150,16 @@ const EnvironmentInputSchema = Schema.Struct({
 		),
 		{}
 	),
+	credentialManager: withDefault(
+		Text.check(Schema.makeFilter((id: string) => id === 'sandbox' || !!findCredentialManager(id)?.compile || 'Pick who masks the keys')),
+		'sandbox'
+	),
+	credentialManagerOptions: withDefault(Options, {}),
+	credentialSource: withDefault(
+		Text.check(Schema.makeFilter((id: string) => id === 'none' || !!findCredentialManager(id)?.source || 'Pick where keys without a value come from')),
+		'none'
+	),
+	credentialSourceOptions: withDefault(Options, {}),
 	credentials: withDefault(
 		Schema.Array(
 		Schema.Struct({
@@ -158,9 +177,9 @@ const EnvironmentInputSchema = Schema.Struct({
 	)
 });
 
-/** Keep only options the sandbox has, so a value for one sandbox never sticks to another. */
-function knownOptions(sandbox: string, given: Readonly<Record<string, string>>) {
-	const known = (findSandbox(sandbox)?.options ?? []).map((o) => o.id);
+/** Keep only options the sandbox (or credential manager) has, so a value for one never sticks to another. */
+function knownOptions(owner: { options?: SandboxOption[] } | undefined, given: Readonly<Record<string, string>>) {
+	const known = (owner?.options ?? []).map((o) => o.id);
 	return Object.fromEntries(Object.entries(given).flatMap(([k, v]) => (known.includes(k) && v.trim() ? [[k, v.trim()]] : [])));
 }
 
@@ -195,9 +214,10 @@ export const decodeEnvironmentInput = (body: unknown): Effect.Effect<Environment
 				harness: b.harness,
 				model: b.model || 'default',
 				sandbox: b.sandbox,
-				sandboxOptions: knownOptions(b.sandbox, b.sandboxOptions),
+				sandboxOptions: knownOptions(findSandbox(b.sandbox), b.sandboxOptions),
 				approval: b.approval,
 				filesystem: {
+					reads: b.filesystem.reads,
 					readWrite: clean(b.filesystem.readWrite),
 					denyRead: clean(b.filesystem.denyRead),
 					allowRead: clean(b.filesystem.allowRead),
@@ -209,6 +229,10 @@ export const decodeEnvironmentInput = (body: unknown): Effect.Effect<Environment
 					deniedDomains: clean(b.network.deniedDomains)
 				},
 				policyFile: { ...b.policyFile },
+				credentialManager: b.credentialManager,
+				credentialManagerOptions: knownOptions(findCredentialManager(b.credentialManager), b.credentialManagerOptions),
+				credentialSource: b.credentialSource,
+				credentialSourceOptions: knownOptions(findCredentialManager(b.credentialSource)?.source, b.credentialSourceOptions),
 				credentials: b.credentials.map(
 					(c): CredentialInput => ({ name: c.name, mode: c.mode, injectHosts: clean(c.injectHosts), value: c.value })
 				)
@@ -222,6 +246,18 @@ export const CreateSessionBody = Schema.Struct({
 });
 
 export const SaveMessagesBody = Schema.Struct({ messages: Transcript });
+
+/** What the environment had before, sent with a preview to get a list of differences. */
+export const PreviewFrom = Schema.Struct({
+	from: Schema.optionalKey(
+		Schema.Struct({
+			sandbox: Schema.String,
+			harness: Schema.String,
+			sandboxOptions: withDefault(Options, {}),
+			policyFile: withDefault(PolicyFileConfig, { ...DEFAULT_POLICY_FILE })
+		})
+	)
+});
 
 export const ImportBody = Schema.Struct({ sandbox: Schema.String, content: Schema.String });
 

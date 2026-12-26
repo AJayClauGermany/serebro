@@ -5,6 +5,7 @@
 // starts the agent. The page also shows the same steps as separate commands.
 //
 //   env.sh      every variable, keys included. Mode 0600, never sent to the browser.
+//   key-NAME    one key each, for a credential manager. Mode 0600, never sent to the browser.
 //   launch.sh   no secrets in it. Mode 0700.
 
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import path from 'node:path';
 import { Effect } from 'effect';
 import type { LaunchView } from '#lib/types.ts';
 import { FileSystemError } from './errors.ts';
-import { compileFor, ENV_FILE, generatedDir, prepareSandbox, type CompiledPolicy } from './policy.ts';
+import { compileFor, ENV_FILE, generatedDir, prepareSandbox, removeKeyFiles, type CompiledPolicy } from './policy.ts';
 import { workspacePath } from './policy-file.ts';
 import { PROXY_ENV } from './sandbox-provider.ts';
 import type { StoredEnvironment } from './schemas.ts';
@@ -71,8 +72,9 @@ export function launchView(env: StoredEnvironment, compiled: CompiledPolicy): La
 	const script = launchScript(env, compiled, dir);
 	const onDisk = read(path.join(dir, SCRIPT));
 	const files = plan.files.map((f) => ({ path: path.join(dir, path.basename(f.name)), content: f.content }));
+	const keyFiles = compiled.secretFiles.map((f) => ({ path: path.join(dir, f.name), content: f.content }));
 	const blocked = compiled.report.blocked !== null;
-	const fresh = onDisk === script && files.every((f) => read(f.path) === f.content) && read(path.join(dir, ENV_FILE)) === envFile(compiled);
+	const fresh = onDisk === script && [...files, ...keyFiles].every((f) => read(f.path) === f.content) && read(path.join(dir, ENV_FILE)) === envFile(compiled);
 	return {
 		script: onDisk !== null && !blocked ? q(path.join(dir, SCRIPT)) : null,
 		stale: onDisk !== null && !fresh,
@@ -83,7 +85,7 @@ export function launchView(env: StoredEnvironment, compiled: CompiledPolicy): La
 					...(plan.launch.setup ?? []),
 					{ title: 'Start the agent', command: plan.launch.run }
 				],
-		files: [...files, { path: path.join(dir, SCRIPT), content: script }, { path: path.join(dir, ENV_FILE), content: null }],
+		files: [...files, { path: path.join(dir, SCRIPT), content: script }, { path: path.join(dir, ENV_FILE), content: null }, ...keyFiles.map((f) => ({ ...f, content: null }))],
 		notes: plan.launch.notes ?? []
 	};
 }
@@ -112,9 +114,15 @@ export const prepareLaunch = Effect.fn('prepareLaunch')(function* (env: StoredEn
  */
 export const refreshLaunch = Effect.fn('refreshLaunch')(function* (env: StoredEnvironment) {
 	const dir = generatedDir(env.id);
-	if (!fs.existsSync(path.join(dir, SCRIPT))) return;
+	const prepared = fs.existsSync(path.join(dir, SCRIPT));
+	if (!prepared) {
+		// A chat or a check writes key files too. Drop them: the next one writes what it needs.
+		yield* Effect.promise(() => removeKeyFiles(dir));
+		return;
+	}
 	const { report } = yield* compileFor(env);
 	if (!report.blocked) return yield* Effect.asVoid(prepareLaunch(env));
+	yield* Effect.promise(() => removeKeyFiles(dir));
 	yield* Effect.sync(() => {
 		for (const f of [SCRIPT, ENV_FILE]) fs.rmSync(path.join(dir, f), { force: true });
 	});

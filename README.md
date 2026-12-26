@@ -2,13 +2,14 @@
 
 One place to set up coding agents and the sandboxes they run in.
 
-Every sandbox has its own config format, and so does every coding agent. Serebro is the layer in between: you say once which folder, files, websites and keys an agent may use, pick any sandbox and any agent, and Serebro writes the settings both of them understand. Then you start it from your terminal, or chat with it in the browser.
+Every sandbox has its own config format, and so does every coding agent. Serebro is the layer in between: you say once which folder, files, websites and keys an agent may use, pick any sandbox and any agent, and Serebro writes the settings both of them understand. Switch either one later and the rules move along. Then you start it from your terminal, or chat with it in the browser.
 
 Serebro is not a sandbox and not an agent. It sets up the ones you already have:
 
-- **Sandboxes:** sandbox-runtime (srt), nono, Docker, Podman, Apple container, Docker Sandboxes (sbx), microsandbox, brig, OpenShell, asb, Vercel Sandbox
+- **Sandboxes:** sandbox-runtime (srt), nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, Docker Sandboxes (sbx), microsandbox, smolvm, brig, OpenShell, asb, Vercel Sandbox
 - **Agents:** Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Pi, Crush, Droid, goose, Amp, Aider
-- **Yours:** add either with a [plugin](#plugins)
+- **Credential managers:** Varlock and fnox mask keys, together with srt, nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm. Varlock, fnox and SecretSpec look keys up in a vault
+- **Yours:** add any of these with a [plugin](#plugins)
 
 ## Quick start
 
@@ -26,7 +27,7 @@ Open http://localhost:5173 and click **New environment**. An environment is one 
 
 1. **Run checks** tries the rules for real inside the sandbox.
 2. **Prepare** writes the sandbox's settings and a `launch.sh`. Run that one line in any terminal. It loads the keys, does the sandbox's own set-up steps and starts the agent. It is rewritten when you change the environment, and removed if the environment may no longer start.
-3. **New chat** runs the agent from the browser instead (srt and nono, with Claude Code, Codex, Grok Build, OpenCode or Pi).
+3. **New chat** runs the agent from the browser instead (srt, nono and Fence, with Claude Code, Codex, Grok Build, OpenCode or Pi).
 
 You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **Agents** pages show what is installed and how to get the rest.
 
@@ -35,12 +36,16 @@ You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **A
 | | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Uses your logins | Tested |
 |---|---|---|---|---|---|---|---|---|
 | sandbox-runtime (srt) | On this machine | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Run |
-| nono | On this machine | macOS | – | ✔ | ✔ | – | ✔ | Run |
-| Docker | Container | ✔ | ✔ | ✔ | – | – | ✔ | Run |
-| Podman | Container | ✔ | ✔ | ✔ | – | – | ✔ | Docs |
+| nono | On this machine | macOS | – | ✔ | ✔ | with a manager | ✔ | Run |
+| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ | ✔ | ✔ | with a manager | ✔ | Run |
+| Agent Safehouse | On this machine (macOS) | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Docs |
+| Docker | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run |
+| Podman | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run, as root |
+| yolobox | Container | ✔ | ✔ | ✔ | with a manager | with a manager | – | Run |
 | Apple container | MicroVM | ✔ | ✔ | – | – | – | ✔ | Docs |
 | Docker Sandboxes (sbx) | MicroVM | – | ✔ | ✔ | with a machine-wide deny-all | ✔ | – | Docs |
 | microsandbox | MicroVM | – | – | ✔ | ✔ | ✔ | – | Config |
+| smolvm | MicroVM | – | – | ✔ | ✔ | with a manager | – | Docs |
 | brig | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | OpenShell | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | asb | Container | – | – | ✔ | – | – | ✔ | Docs |
@@ -52,7 +57,14 @@ All of them can limit where the agent writes. "Hide" and "protect" are about a p
 
 **A rule is never dropped quietly.** If the sandbox you pick cannot enforce one, the environment does not start, the reason is shown, and the form marks the sandboxes that can. A sandbox picked by name is never swapped for another one. **Automatic** uses srt, or nono where srt cannot run, and never anything else.
 
-**Import:** the form can read an existing srt, nono, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
+**Import:** the form can read an existing srt, nono, Fence, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
+
+**Switch:** the environment page moves an environment to another sandbox or agent and lists what will be different first: rules the new one cannot enforce, defaults that are not the same (srt lets the agent read files you did not list, the others hide them), and keys the old agent leaves behind. Each decision has a button, and the rules can be copied in the new sandbox's own format. [More](docs/how-to/switch-agent-or-sandbox.md)
+
+**Keys are a layer of their own**, with two separate choices:
+
+- **Who masks them:** the sandbox, [Varlock](https://varlock.dev/sandboxes/overview/) or [fnox](https://fnox.jdx.dev/guide/proxy). With srt and nono, the sandbox filters websites and the manager fills in keys. With Fence, Agent Safehouse, Docker, Podman, yolobox and smolvm, the manager does both, and is made the agent's only connection. That also gives plain containers a list of allowed websites. [More](docs/how-to/manage-credentials.md#let-a-credential-manager-mask-the-keys)
+- **Where they come from:** saved in Serebro, or looked up at every start with [SecretSpec](https://secretspec.dev), fnox or Varlock. [More](docs/how-to/manage-credentials.md#look-keys-up-instead-of-saving-them)
 
 The list started from [awesome-sandbox](https://github.com/restyler/awesome-sandbox). The Sandboxes page names the ones there that have no adapter, and why.
 
@@ -64,7 +76,7 @@ In containers Serebro builds a small image with the agent in it. Grok Build and 
 
 ## Plugins
 
-A sandbox or agent of your own is one `.mjs` file in `.serebro/plugins/`. Start from [`examples/plugins/my-tools.mjs`](examples/plugins/my-tools.mjs). All fields are described in [`src/lib/server/plugins/api.ts`](src/lib/server/plugins/api.ts), and the built-in ones use the same interface.
+A sandbox, agent or credential manager of your own is one `.mjs` file in `.serebro/plugins/`. Start from [`examples/plugins/my-tools.mjs`](examples/plugins/my-tools.mjs). All fields are described in [`src/lib/server/plugins/api.ts`](src/lib/server/plugins/api.ts), and the built-in ones use the same interface.
 
 - A **sandbox** says what it can do and has one function, `compile(spec)`, that turns Serebro's rules into its files and commands and names every rule it cannot enforce. An optional `import` reads its config back.
 - An **agent** says which command starts it, which websites, folders and keys it needs, and where its settings are.
@@ -76,7 +88,7 @@ Plugins are loaded when Serebro starts. One that fails to load is reported on th
 | Area | Default | You can change |
 |---|---|---|
 | **Files: write** | Blocked everywhere except the workspace, the agent's own config folder (for example `~/.claude`) and a private temp folder | Add writable folders, protect files such as `.env` |
-| **Files: read** | srt: allowed, except for folders that usually hold logins (`~/.ssh`, `~/.aws`, `~/.gnupg`, …) and Serebro's own data folder | Hide more paths, re-allow sub-paths |
+| **Files: read** | Whatever the sandbox does. srt: allowed, except for folders that usually hold logins (`~/.ssh`, `~/.aws`, `~/.gnupg`, …) and Serebro's own data folder | Hide every file you do not list, hide more paths, re-allow sub-paths |
 | **Network** | Blocked except the agent's model API | Add domains, package registries, local ports, block lists. Or allow any website, or turn the network off |
 | **Credentials** | The agent gets **no** environment variables from your machine | Add keys as **direct** (agent can read them) or **masked** (agent sees a placeholder, and the real value is only sent to the hosts you list) |
 
@@ -88,10 +100,10 @@ nono is found on `PATH`, or set `SEREBRO_NONO_BIN` to its location. It differs f
 
 | | sandbox-runtime | nono |
 |---|---|---|
-| **Reading files** | Everything except the hidden paths | Only system folders, the workspace, and the paths you grant. Your home folder is hidden by default. |
+| **Reading files** | Everything except the hidden paths, or the same as nono with **Files you do not list** set to **Hide them** | Only system folders, the workspace, and the paths you grant. Your home folder is hidden by default. |
 | **Hiding a path inside a folder the agent may use** (for example `.env` in the workspace) | Yes | macOS only. On Linux the environment is blocked. |
 | **Making a path read-only inside a writable folder** | Yes | No. The environment is blocked. |
-| **Masked credentials** | Yes (experimental) | Not supported yet. The environment is blocked. |
+| **Masked credentials** | Yes (experimental) | Only with Varlock or fnox in front. Otherwise the environment is blocked. |
 | **Policy files** | Yes | No. **Policy file** must be Off. |
 | **Local ports** | Yes | Linux only, and only where user namespaces are available: the agent gets a loopback of its own (IPv4) and cannot reach services on this machine's localhost. On macOS the environment is blocked. |
 | **Unix sockets on this machine** (Docker, ssh-agent, the session bus) | Blocked | Blocked on Linux for sockets with a file path. Abstract sockets are only blocked on Linux 6.12 or newer. |
@@ -143,6 +155,8 @@ Browser (Svelte, createChat) ──SSE── /api/chat
 |---|---|
 | `src/lib/server/policy.ts` | Serebro's rules → a plain `SandboxSpec`, and the access report |
 | `src/lib/server/sandboxes/` | One adapter per sandbox: `SandboxSpec` → files and commands |
+| `src/lib/server/credentials/` | Credential managers: keys → a command that goes in front of the sandbox |
+| `src/lib/server/switch.ts` | What changes when an environment moves to another agent or sandbox |
 | `src/lib/server/harnesses/` | The agents, and reading and editing their settings |
 | `src/lib/server/launch.ts` | `launch.sh` |
 | `src/lib/server/plugins/` | The interface, the registry and the loader |
@@ -172,7 +186,7 @@ Everything is stored in `./.serebro` (change it with `SEREBRO_DATA_DIR`):
 - `environments.json`: environment configs, with no secrets
 - `secrets.json`: credential values (file mode 0600). They are never sent to the browser, and the sandbox cannot read this folder.
 - `sessions.json`, `messages/`: chats
-- `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600)
+- `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600). Keys that Varlock or fnox masks are in `key-…` files instead
 - `backups/`: earlier versions of agent settings files Serebro changed. They may hold keys (file mode 0600)
 - `plugins/`: your plugins
 

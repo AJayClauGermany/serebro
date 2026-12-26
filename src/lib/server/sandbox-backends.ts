@@ -7,11 +7,17 @@
 // it cannot run, the environment is blocked.
 
 import os from 'node:os';
-import type { SandboxBackendId, SandboxBackendInfo, SandboxChoice } from '#lib/types.ts';
+import { CAPABILITIES, type SandboxBackendId, type SandboxBackendInfo, type SandboxChoice, type Traits } from '#lib/types.ts';
 import type { SandboxPlugin } from './plugins/api.ts';
 import { allSandboxes, findSandbox } from './plugins/registry.ts';
 
 const AUTO = ['srt', 'nono'];
+
+/** What a sandbox says about its own behaviour, plus what follows from its capabilities. */
+export function traitsOf(p: SandboxPlugin, platform: NodeJS.Platform = os.platform()): Traits {
+	const own = typeof p.traits === 'function' ? p.traits(platform) : p.traits;
+	return { home: p.capabilities.home.support === 'no' ? 'own' : 'host', ...own };
+}
 
 export function describeSandbox(p: SandboxPlugin, from?: string, platform: NodeJS.Platform = os.platform()): SandboxBackendInfo {
 	const checks = p.platforms.includes(platform) || !p.platforms.length ? p.checks(platform) : [{ name: 'Supported platform', ok: false, detail: `not ${platform}` }];
@@ -24,6 +30,8 @@ export function describeSandbox(p: SandboxPlugin, from?: string, platform: NodeJ
 		kind: p.kind,
 		summary: p.summary,
 		capabilities: p.capabilities,
+		traits: traitsOf(p, platform),
+		pairs: p.keyProxy ?? null,
 		options: p.options ?? [],
 		quirks: p.quirks ?? [],
 		policyFiles: !!p.policyFiles,
@@ -113,7 +121,7 @@ const missing = (id: string): SandboxPlugin => {
 		kind: 'process',
 		platforms: [],
 		summary: '',
-		capabilities: { write: no, hide: no, protect: no, offline: no, domains: no, masking: no, ports: no, home: no },
+		capabilities: Object.fromEntries(CAPABILITIES.map(([id]) => [id, no])) as SandboxPlugin['capabilities'],
 		settingsLabel: 'settings',
 		checks: () => [],
 		compile: () => ({ settings: null, files: [], unenforceable: [], blocks: [`"${id}" is not available.`], filesNote: '', launch: { run: 'false' } })
