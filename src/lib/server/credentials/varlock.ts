@@ -3,14 +3,15 @@
 // https://varlock.dev/sandboxes/overview/
 //
 // The order at run time is: keys.sh → varlock → sandbox → agent. Varlock itself is outside the
-// sandbox, so the sandbox's own proxy decides what may leave, and Varlock then fills in the keys.
+// sandbox. Either the sandbox's own proxy decides what may leave and Varlock only fills in the
+// keys, or (`spec.network`) Varlock's proxy is the agent's only way out and does both.
 
 import path from 'node:path';
 import { Option } from 'effect';
 import { serverConfig } from '../config.ts';
 import type { CredentialManagerPlugin, CredentialPlan, CredentialSpec } from '../plugins/api.ts';
 import { answersTo, tool, unsupported } from '../sandboxes/checks.ts';
-import { isInside } from '../sandboxes/mounts.ts';
+import { covers, isInside } from '../sandboxes/mounts.ts';
 import { line, q, which } from '../shell.ts';
 
 const SCHEMA_FILE = 'keys.env.schema';
@@ -39,8 +40,33 @@ export function placeholderFor(name: string) {
 const oddPath = (p: string) => /[`$'"\\\n\r]/.test(p);
 const HOST = /^(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 
+/** The hosts a key goes to that are also allowed websites. In Varlock, naming a host in a key's rule opens it. */
+const allowedOnly = (hosts: string[], allowed: string[]) => [
+	...new Set(hosts.flatMap((h) => allowed.flatMap((a) => (covers(a, h) ? [h] : covers(h, a) ? [a] : []))))
+];
+
+/** Header lines that make Varlock refuse everything that is not listed. */
+function filterRules({ allowed, denied }: NonNullable<CredentialSpec['network']>, blocks: string[], warnings: string[]) {
+	const odd = [...allowed, ...denied].filter((h) => !HOST.test(h));
+	if (odd.length) blocks.push(`Varlock limits websites here, and cannot do that with ${odd.join(', ')}. Use host names like api.example.com or *.example.com.`);
+	const list = (hosts: string[]) => `[${hosts.map((h) => `"${h}"`).join(', ')}]`;
+	// Varlock takes *.example.com to include example.com itself. Serebro does not.
+	const bare = (h: string) => (h.startsWith('*.') ? [h.slice(2)] : []);
+	const alsoOpened = allowed.flatMap(bare).filter((h) => !allowed.some((a) => covers(a, h)));
+	const alsoShut = denied.flatMap(bare).filter((h) => !denied.includes(h) && allowed.some((a) => covers(a, h)));
+	if (alsoShut.length) warnings.push(`${alsoShut.join(', ')} is blocked too: Varlock takes *.example.com to include example.com itself.`);
+	const shut = [...new Set([...denied, ...alsoOpened])];
+	return [
+		'# Only these websites can be reached. Everything else, this machine included, is refused.',
+		'# @proxyConfig={egress="strict"}',
+		...(allowed.length ? [`# @proxy(domain=${list(allowed)})`] : []),
+		...(shut.length ? [`# @proxy(domain=${list(shut)}, block=true)`] : [])
+	];
+}
+
 function compile(spec: CredentialSpec): CredentialPlan {
 	const blocks: string[] = [];
+	const warnings: string[] = [];
 	const bin = varlockBinary() ?? 'varlock';
 	const own = spec.options.schema?.trim() ? spec.resolve(spec.options.schema.trim()) : null;
 
@@ -59,16 +85,28 @@ function compile(spec: CredentialSpec): CredentialPlan {
 	const items = spec.keys.map((k) => {
 		const bad = k.hosts.filter((h) => !HOST.test(h));
 		if (bad.length) blocks.push(`${k.name} cannot be sent to ${bad.join(', ')} with Varlock. Use host names like api.example.com or *.example.com.`);
+		const hosts = spec.network ? allowedOnly(k.hosts, spec.network.allowed) : k.hosts;
+		// With the network off there is nothing to send it to, and Varlock still wants a host.
+		if (spec.network?.allowed.length && k.mode === 'masked' && !hosts.length)
+			blocks.push(`${k.name} has nowhere to go: none of its hosts (${k.hosts.join(', ')}) is an allowed website.`);
 		const value = k.file ? `cat '${k.file}'` : `'${bin}' printenv --path '${own}' ${k.name}`;
 		return [
 			'# @sensitive',
 			...(k.mode === 'masked'
-				? [`# @proxy(domain=[${k.hosts.map((h) => `"${h}"`).join(', ')}])`, `# @placeholder=${placeholderFor(k.name)}`]
+				? [`# @proxy(domain=[${(hosts.length ? hosts : ['none.invalid']).map((h) => `"${h}"`).join(', ')}])`, `# @placeholder=${placeholderFor(k.name)}`]
 				: ['# @proxy=passthrough']),
 			`${k.name}=exec(\`${value}\`)`
 		].join('\n');
 	});
-	const schema = `# Made by Serebro. Do not edit: it is written again before every run.\n# The sandbox decides which sites can be reached. Varlock only fills in keys.\n# @proxyConfig={egress="permissive"}\n# ---\n\n${items.join('\n\n')}\n`;
+	// Varlock does not start without a single entry.
+	if (!items.length) items.push('SEREBRO_KEYS=none');
+	const schema = [
+		'# Made by Serebro. Do not edit: it is written again before every run.',
+		...(spec.network ? filterRules(spec.network, blocks, warnings) : ['# The sandbox decides which sites can be reached. Varlock only fills in keys.', '# @proxyConfig={egress="permissive"}']),
+		'# ---',
+		'',
+		`${items.join('\n\n')}\n`
+	].join('\n');
 
 	const script = `#!/bin/sh
 # Made by Serebro. Do not edit: it is written again before every run.
@@ -80,7 +118,7 @@ root=${q(spec.certDir)}
 for old in "$root"/*; do
 	pid=\${old##*/}
 	case $pid in *[!0-9]*) continue ;; esac
-	kill -0 "$pid" 2>/dev/null || { rm -f "$old"/*.pem; rmdir "$old" 2>/dev/null || :; }
+	kill -0 "$pid" 2>/dev/null || { rm -f "$old"/*.pem "$old"/*.sb; rmdir "$old" 2>/dev/null || :; }
 done
 certs=$root/$$
 mkdir -p "$certs"
@@ -95,6 +133,8 @@ export SEREBRO_KEY_PROXY="\${at%/}"
 # Varlock replaces the list of trusted certificates with its own. Put both together.
 all=$1/all.pem
 cat "$1/combined-ca.pem" "$1/machine.pem" > "$all"
+# Nothing here is secret, and in a container the agent can be another user.
+chmod a+rx "$1" && chmod a+r "$all"
 export SSL_CERT_FILE="$all" CURL_CA_BUNDLE="$all" REQUESTS_CA_BUNDLE="$all" GIT_SSL_CAINFO="$all" CARGO_HTTP_CAINFO="$all" DENO_CERT="$all" NODE_EXTRA_CA_CERTS="$all"
 shift
 exec "$@"' sh "$certs" "$@"
@@ -107,11 +147,14 @@ exec "$@"' sh "$certs" "$@"
 			{ name: SCRIPT, content: script }
 		],
 		blocks,
+		warnings,
 		wrap: line('/bin/sh', path.join(spec.dir, SCRIPT)),
 		denyRead: OWN_FOLDERS.filter((p) => spec.stat(spec.resolve(p)) !== null).map((value) => ({ value, source: 'runtime', note: "Varlock's own files" })),
-		note: `Varlock swaps the placeholder for the real key outside the sandbox, only in HTTPS requests to the hosts of that key.${
+		note: `${spec.network ? "Varlock is the agent's only way out: it lets requests to the allowed websites through and refuses the rest. " : ''}${
+			spec.keys.some((k) => k.mode === 'masked') ? 'Varlock swaps the placeholder for the real key outside the sandbox, only in HTTPS requests to the hosts of that key.' : ''
+		}${
 			fetched.length ? ` It gets ${fetched.join(', ')} from your schema at every start.` : ''
-		}`
+		}`.trim()
 	};
 }
 
@@ -132,11 +175,12 @@ export const varlock: CredentialManagerPlugin = {
 		}
 	],
 	quirks: [
-		'Works with sandboxes that have a filtering proxy of their own: sandbox-runtime and nono.',
-		'It opens HTTPS connections to the hosts of a key with its own certificate. Clients that pin certificates refuse that.',
+		'With sandbox-runtime and nono, the sandbox limits the websites and Varlock fills in the keys. With the others it is the only way out and does both, so they can limit websites too.',
+		'It opens HTTPS connections with its own certificate: those to the hosts of a key, or all of them when it is the only way out. Clients that pin certificates refuse that.',
 		"Its credential proxy is new and may still change. Varlock also sends anonymous usage data: turn that off with 'varlock telemetry disable'."
 	],
 	verified: 'run',
+	filters: true,
 	checks(platform) {
 		if (platform === 'win32') return unsupported(platform, 'Run Serebro inside WSL2.');
 		const fix = 'npm install -g varlock   # or see https://varlock.dev/getting-started/installation/, or set SEREBRO_VARLOCK_BIN';

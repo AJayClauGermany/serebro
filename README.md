@@ -6,9 +6,9 @@ Every sandbox has its own config format, and so does every coding agent. Serebro
 
 Serebro is not a sandbox and not an agent. It sets up the ones you already have:
 
-- **Sandboxes:** sandbox-runtime (srt), nono, Docker, Podman, Apple container, Docker Sandboxes (sbx), microsandbox, brig, OpenShell, asb, Vercel Sandbox
+- **Sandboxes:** sandbox-runtime (srt), nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, Docker Sandboxes (sbx), microsandbox, smolvm, brig, OpenShell, asb, Vercel Sandbox
 - **Agents:** Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Pi, Crush, Droid, goose, Amp, Aider
-- **Credential managers:** Varlock, in front of srt or nono
+- **Credential managers:** Varlock, together with srt, nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm
 - **Yours:** add any of these with a [plugin](#plugins)
 
 ## Quick start
@@ -27,7 +27,7 @@ Open http://localhost:5173 and click **New environment**. An environment is one 
 
 1. **Run checks** tries the rules for real inside the sandbox.
 2. **Prepare** writes the sandbox's settings and a `launch.sh`. Run that one line in any terminal. It loads the keys, does the sandbox's own set-up steps and starts the agent. It is rewritten when you change the environment, and removed if the environment may no longer start.
-3. **New chat** runs the agent from the browser instead (srt and nono, with Claude Code, Codex, Grok Build, OpenCode or Pi).
+3. **New chat** runs the agent from the browser instead (srt, nono and Fence, with Claude Code, Codex, Grok Build, OpenCode or Pi).
 
 You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **Agents** pages show what is installed and how to get the rest.
 
@@ -37,11 +37,15 @@ You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **A
 |---|---|---|---|---|---|---|---|---|
 | sandbox-runtime (srt) | On this machine | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Run |
 | nono | On this machine | macOS | – | ✔ | ✔ | with Varlock | ✔ | Run |
-| Docker | Container | ✔ | ✔ | ✔ | – | – | ✔ | Run |
-| Podman | Container | ✔ | ✔ | ✔ | – | – | ✔ | Docs |
+| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ | ✔ | ✔ | with Varlock | ✔ | Run |
+| Agent Safehouse | On this machine (macOS) | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Docs |
+| Docker | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Run |
+| Podman | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Run, as root |
+| yolobox | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | – | Run |
 | Apple container | MicroVM | ✔ | ✔ | – | – | – | ✔ | Docs |
 | Docker Sandboxes (sbx) | MicroVM | – | ✔ | ✔ | with a machine-wide deny-all | ✔ | – | Docs |
 | microsandbox | MicroVM | – | – | ✔ | ✔ | ✔ | – | Config |
+| smolvm | MicroVM | – | – | ✔ | ✔ | with Varlock | – | Docs |
 | brig | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | OpenShell | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | asb | Container | – | – | ✔ | – | – | ✔ | Docs |
@@ -53,11 +57,11 @@ All of them can limit where the agent writes. "Hide" and "protect" are about a p
 
 **A rule is never dropped quietly.** If the sandbox you pick cannot enforce one, the environment does not start, the reason is shown, and the form marks the sandboxes that can. A sandbox picked by name is never swapped for another one. **Automatic** uses srt, or nono where srt cannot run, and never anything else.
 
-**Import:** the form can read an existing srt, nono, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
+**Import:** the form can read an existing srt, nono, Fence, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
 
 **Switch:** the environment page moves an environment to another sandbox or agent and lists what will be different first: rules the new one cannot enforce, defaults that are not the same (srt lets the agent read files you did not list, the others hide them), and keys the old agent leaves behind. Each decision has a button, and the rules can be copied in the new sandbox's own format. [More](docs/how-to/switch-agent-or-sandbox.md)
 
-**Keys are a layer of their own.** The sandbox can mask them, or [Varlock](https://varlock.dev/sandboxes/overview/) can, in front of srt or nono. It can also fetch them from a vault. Containers are refused: Varlock's proxy passes on requests to this machine's localhost, so a sandbox has to filter them first. [More](docs/how-to/manage-credentials.md#let-varlock-handle-the-keys)
+**Keys are a layer of their own.** The sandbox can mask them, or [Varlock](https://varlock.dev/sandboxes/overview/) can. It can also fetch them from a vault. With srt and nono, the sandbox filters websites and Varlock fills in keys. With Fence, Agent Safehouse, Docker, Podman, yolobox and smolvm, Varlock does both, and is made the agent's only connection. That also gives plain containers a list of allowed websites. [More](docs/how-to/manage-credentials.md#let-varlock-handle-the-keys)
 
 The list started from [awesome-sandbox](https://github.com/restyler/awesome-sandbox). The Sandboxes page names the ones there that have no adapter, and why.
 

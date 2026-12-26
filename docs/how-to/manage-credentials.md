@@ -49,7 +49,7 @@ The key moves to **Masked (placeholder only)** in the panel.
 
 Before relying on masking, know its limits:
 
-- The sandbox can do it itself with sandbox-runtime, microsandbox and Docker Sandboxes. nono needs [Varlock](#let-varlock-handle-the-keys). With any other sandbox the environment will not start.
+- The sandbox can do it itself with sandbox-runtime, microsandbox and Docker Sandboxes. nono, Fence, Agent Safehouse, Docker, Podman, yolobox and smolvm need [Varlock](#let-varlock-handle-the-keys). With any other sandbox the environment will not start.
 - It is experimental in sandbox-runtime and Docker Sandboxes.
 - It works by having the sandbox read the agent's HTTPS traffic. Tools that insist on a specific certificate will refuse to connect.
 - With sandbox-runtime, if you leave the host list empty, the real value is sent to every allowed domain. The other two need at least one host.
@@ -58,17 +58,19 @@ If a tool stops working after you mask its key, switch the key back to **Direct*
 
 ## Let Varlock handle the keys
 
-[Varlock](https://varlock.dev/sandboxes/overview/) is a credential manager. It keeps keys away from the agent and leaves files and websites to the sandbox. Use it to:
+[Varlock](https://varlock.dev/sandboxes/overview/) is a credential manager. It keeps keys away from the agent and leaves files to the sandbox. Use it to:
 
-- mask keys with nono, which cannot do that itself
+- mask keys with a sandbox that cannot do that itself
+- limit websites with Docker, Podman, yolobox or Agent Safehouse, which only know every website or none. This works without any key too.
 - fetch keys from 1Password, AWS, Google Cloud, Azure or another vault at every start, so Serebro does not store them
 
-It works with **sandbox-runtime** and **nono**. See [why not with containers](../explanation/safety-model.md#who-handles-the-keys).
+It works with **sandbox-runtime**, **nono**, **Fence**, **Agent Safehouse**, **Docker**, **Podman**, **yolobox** and **smolvm**. [Credential managers](../reference/sandboxes.md#credential-managers) lists what was tested and why others cannot be paired.
 
 1. Install it with `npm install -g varlock`, or as its website says. If it is not on your `PATH`, set [`SEREBRO_VARLOCK_BIN`](../reference/server-settings.md#environment-variables).
 2. Open **Credentials** and, under **Who masks the keys**, choose **Varlock**.
-3. Set the key to **Masked** and name its hosts, as above.
-4. Save, then click **Run checks**.
+3. Set the key to **Masked** and name its hosts, as above. Without a key, skip this step.
+4. Under **Network access**, choose **Only these websites**. With sandboxes other than sandbox-runtime and nono, **Any website** is refused.
+5. Save, then click **Run checks**.
 
 To fetch a key from your own Varlock setup:
 

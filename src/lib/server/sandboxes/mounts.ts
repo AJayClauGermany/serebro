@@ -187,14 +187,14 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 	return plan;
 }
 
-/** Rules a sandbox has no way to filter websites for. Shared by everything that can only turn the network on or off. */
-export function onOffNetwork(spec: SandboxSpec, label: string): { off: boolean; unenforceable: string[] } {
+/** Rules a sandbox has no way to filter websites for. Shared by everything that can only turn the network on or off. `pairs`: a credential manager can do it instead. */
+export function onOffNetwork(spec: SandboxSpec, label: string, pairs = false): { off: boolean; unenforceable: string[] } {
 	const { mode, allowed, denied } = spec.network;
 	if (mode === 'none' || (mode === 'limited' && allowed.length === 0)) return { off: true, unenforceable: [] };
 	if (mode === 'limited')
 		return {
 			off: true,
-			unenforceable: [`The network cannot be limited to a list of domains: ${label} can only turn it on or off. Choose "Any website" or "Off" under Network, or pick a sandbox that can limit websites.`]
+			unenforceable: [`The network cannot be limited to a list of domains: ${label} can only turn it on or off. Choose "Any website" or "Off" under Network, ${pairs ? 'pair it with a credential manager that can limit websites (Varlock) under Credentials, ' : ''}or pick a sandbox that can limit websites.`]
 		};
 	return {
 		off: false,
@@ -206,10 +206,12 @@ export function onOffNetwork(spec: SandboxSpec, label: string): { off: boolean; 
 export function denialsThatMatter(network: SandboxSpec['network']): string[] {
 	if (network.mode === 'none') return [];
 	if (network.mode === 'open') return network.denied;
-	const covers = (pattern: string, host: string) =>
-		pattern === '*' || pattern === host || (pattern.startsWith('*.') && host.replace(/^\*\./, '').endsWith(pattern.slice(1)));
 	return network.denied.filter((d) => network.allowed.some((a) => covers(a, d) || covers(d, a)));
 }
+
+/** Whether every host `host` stands for is one `pattern` stands for. `*.example.com` does not include example.com itself. */
+export const covers = (pattern: string, host: string) =>
+	pattern === '*' || pattern === host || (pattern.startsWith('*.') && host.replace(/^\*\./, '').endsWith(pattern.slice(1)));
 
 /** Messages for keys that must be masked, for a sandbox that cannot do it. */
 export const cannotMask = (spec: SandboxSpec, label: string) =>

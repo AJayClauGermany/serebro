@@ -216,7 +216,7 @@ export const nono: SandboxPlugin = {
 		home: { support: 'yes' }
 	},
 	traits: { reads: 'listed', home: 'host', processes: 'visible', lan: 'blocked', project: 'live', tools: 'host' },
-	keyProxy: true,
+	keyProxy: 'own-filter',
 	quirks: [
 		'Other running programs stay visible to the agent, and it can change permissions (chmod) on files you own.',
 		'It can only grant paths that already exist.',

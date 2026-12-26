@@ -12,7 +12,7 @@ import { line, q } from '../shell.ts';
 import { isInside } from './mounts.ts';
 import { bwrapRefusal } from './bwrap.ts';
 import { tool, unsupported } from './checks.ts';
-import { readNeeds, systemFolders } from './needs.ts';
+import { gitSettings, readNeeds, systemFolders } from './needs.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -34,9 +34,7 @@ function listedReads(spec: SandboxSpec): AccessEntry[] {
 	// The small program srt starts the command with. srt always takes it from its own package.
 	const own = Option.isSome(serverConfig.srtBin) ? path.dirname(path.dirname(spec.resolve(serverConfig.srtBin.value))) : spec.resolve(srtFolder());
 	const vendor = path.join(own, 'vendor');
-	// nono has a group for these.
-	const git = ['~/.gitconfig', '~/.config/git'].filter((p) => spec.stat(spec.resolve(p)) !== null).map((value): AccessEntry => ({ value, source: 'runtime', note: 'Your git settings (for the name on commits)' }));
-	const needs = [...git, ...readNeeds(spec)].filter((n) => !system.some((s) => isInside(spec.resolve(n.value), s.value)));
+	const needs = [...gitSettings(spec), ...readNeeds(spec)].filter((n) => !system.some((s) => isInside(spec.resolve(n.value), s.value)));
 	return [...system, ...needs, ...(spec.stat(vendor) === null ? [] : [{ value: vendor, source: 'runtime' as const, note: 'sandbox-runtime program files' }])];
 }
 
@@ -203,7 +201,7 @@ export const srt: SandboxPlugin = {
 	},
 	traits: (platform) => ({ reads: 'open', home: 'host', lan: 'blocked', project: 'live', tools: 'host', ...(platform === 'linux' ? { processes: 'hidden' as const } : {}) }),
 	// It sends what it lets through on to HTTPS_PROXY by itself.
-	keyProxy: true,
+	keyProxy: 'own-filter',
 	quirks: [
 		'The agent can read your whole machine except the paths you hide, unless you choose "Hide them" under Files.',
 		'The network always needs a list of domains. It cannot be opened completely.',

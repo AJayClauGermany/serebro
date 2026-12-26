@@ -108,7 +108,7 @@ Always added, and not editable:
 
 | Field | Default | Meaning |
 |---|---|---|
-| **Who masks the keys** | The sandbox | **The sandbox** does it itself, where it can. **Varlock** does it in front of sandbox-runtime or nono. See [Let Varlock handle the keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys). |
+| **Who masks the keys** | The sandbox | **The sandbox** does it itself, where it can. **Varlock** does it together with a sandbox. With some it also limits the websites. See [Let Varlock handle the keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys). |
 | **Your Varlock schema** | empty | Varlock only. A `.env.schema` file, or its folder, in which keys without a value are looked up at every start. Must not be in a folder the agent can write. |
 
 Each row below that is one environment variable given to the agent.
@@ -118,7 +118,7 @@ Each row below that is one environment variable given to the agent.
 | **Variable name** | Letters, digits and underscores. Cannot start with a digit. |
 | **Value** | Stored on the Serebro server. Never sent back to the browser: afterwards the box shows only the last four characters. Leave it empty when editing to keep the saved value. |
 | **Mode: Direct** (default) | The agent receives the real value. |
-| **Mode: Masked** | The agent receives a placeholder. The real value is swapped in on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes, or nono with Varlock. |
+| **Mode: Masked** | The agent receives a placeholder. The real value is swapped in on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes, or another sandbox with Varlock. |
 | **Send the real value only to** | Masked mode only. The hosts that receive the real value. With sandbox-runtime and with Varlock, empty means every allowed domain. The others need at least one host. |
 
 The agent receives no other environment variables from your machine, apart from a few Serebro sets itself (such as `TMPDIR`).

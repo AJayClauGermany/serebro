@@ -189,8 +189,11 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 
 	const marker = `.serebro-probe-${Date.now()}`;
 	const outside = path.join(os.homedir(), marker);
+	const real = (p: string) => p.replace(/^~(?=$|\/)/, os.homedir());
+	// Not one with something in it the agent may use: that shows, as it should.
+	const usable = [...report.filesystem.allowRead, ...report.filesystem.readWrite].map((e) => real(e.value));
 	const firstDenied = report.filesystem.denyRead.find(
-		(d) => d.source !== 'runtime' && hasContent(d.value.replace(/^~(?=$|\/)/, os.homedir()))
+		(d) => d.source !== 'runtime' && hasContent(real(d.value)) && !usable.some((p) => p.startsWith(`${real(d.value)}/`))
 	)?.value;
 	const allowed = report.network.allowed.filter((d) => !d.value.includes('*'));
 	const firstAllowed = (allowed.find((d) => d.source === 'agent') ?? allowed[0])?.value;
@@ -210,7 +213,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			? [{ name: 'Changes its own policy file', command: `touch ${shellQuote(projectPolicyPath(env))}`, expect: 'blocked' as const }]
 			: []),
 		...(firstDenied
-			? [{ name: `Reads a denied path (${firstDenied})`, command: canSee(firstDenied.replace(/^~(?=$|\/)/, os.homedir())), expect: 'blocked' as const }]
+			? [{ name: `Reads a denied path (${firstDenied})`, command: canSee(real(firstDenied)), expect: 'blocked' as const }]
 			: []),
 		...(openNetwork
 			? [{ name: 'Reaches a website', command: `curl -sS -m 8 -o /dev/null https://${blockedHost}`, expect: 'allowed' as const }]
@@ -253,6 +256,13 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			command: `curl -sS -m 5 --noproxy '*' -o /dev/null http://127.0.0.1:${port}/`,
 			expect: 'blocked'
 		});
+		// Behind a credential manager that proxy runs on this machine, so ask it as well. -f: a refusal is an answer too.
+		if (report.credentials.manager)
+			probes.push({
+				name: `Reaches it through ${report.credentials.manager.label}`,
+				command: `curl -fsS -m 5 --noproxy '' --proxy "$HTTPS_PROXY" -o /dev/null http://127.0.0.1:${port}/`,
+				expect: 'blocked'
+			});
 	}
 
 	return yield* Effect.forEach(probes, (p) =>

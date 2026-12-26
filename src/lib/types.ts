@@ -335,8 +335,8 @@ export interface SandboxBackendInfo {
 	summary: string;
 	capabilities: Record<CapabilityId, Capability>;
 	traits: Traits;
-	/** True when a credential manager can handle keys for it. */
-	pairs: boolean;
+	/** How a credential manager can handle keys for it. Null when it cannot. See `SandboxPlugin.keyProxy`. */
+	pairs: 'own-filter' | 'only-way-out' | null;
 	options: SandboxOption[];
 	/** Things worth knowing before you use it. */
 	quirks: string[];

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { varlock } from './credentials/varlock.ts';
 import { applyPatch } from '#lib/patch.ts';
 import type { EnvironmentPatch } from '#lib/types.ts';
 import type { StoredEnvironment } from './schemas.ts';
@@ -9,6 +10,7 @@ import { reviewSwitch } from './switch.ts';
 
 let ws: string;
 beforeAll(() => {
+	vi.spyOn(varlock, 'checks').mockReturnValue([{ name: 'varlock', ok: true, detail: 'yes' }]);
 	ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'serebro-switch-')));
 	fs.writeFileSync(path.join(ws, '.env'), 'SECRET=1');
 });
@@ -81,9 +83,19 @@ describe('moving to another sandbox', () => {
 	it('offers a credential manager where the sandbox cannot mask', () => {
 		const keys: Over = { credentials: [{ name: 'KEY', mode: 'masked', injectHosts: ['a.com'] }], network: { allowedDomains: ['a.com'] } };
 		const on = (sandbox: string) => about(review(env({ ...keys, sandbox }), from(), { KEY: 'x' }), 'KEY cannot be masked')!.choices.map((c) => c.label);
-		// Docker cannot stand behind one, so it is not offered there.
-		expect(on('docker')).not.toContain('Let Varlock mask it');
-		expect(on('docker')).toContain('Give the agent the real KEY');
+		expect(on('docker')).toEqual(expect.arrayContaining(['Let Varlock mask it', 'Give the agent the real KEY']));
+		expect(on('nono')).toContain('Let Varlock mask it');
+		// Nothing would hold the agent to it there.
+		expect(on('asb')).not.toContain('Let Varlock mask it');
+	});
+
+	it('offers one to limit websites where the sandbox only knows on and off', () => {
+		const to = (sandbox: string) => env({ sandbox, network: { allowedDomains: ['a.com'] } });
+		const d = about(review(to('docker')), 'cannot be limited')!;
+		const fix = d.choices.find((c) => c.label === 'Let Varlock limit the websites')!;
+		expect(fix).toMatchObject({ effect: 'same', patch: { credentialManager: 'varlock' } });
+		expect(review(applyPatch(to('docker'), fix.patch)).filter((x) => x.kind === 'blocked')).toEqual([]);
+		expect(about(review(to('asb')), 'cannot be limited')!.choices.map((c) => c.label)).not.toContain('Let Varlock limit the websites');
 	});
 
 	it('mentions other devices on the network only when the network is open', () => {

@@ -11,6 +11,7 @@ import { line } from '../shell.ts';
 import { answersTo, tool, unsupported } from './checks.ts';
 import { buildStep, chooseImage, IMAGE_OPTION } from './image.ts';
 import { cannotMask, isInside, onOffNetwork, planMounts, type Mount } from './mounts.ts';
+import { BEHIND, CERTS_INSIDE, WAY_OUT_SCRIPT, wayOutEnv, wayOutScript, wayOutSetup } from './way-out.ts';
 
 interface Engine {
 	bin: 'docker' | 'podman' | 'container';
@@ -43,7 +44,10 @@ export function parsePorts(text: string | undefined): { ports: string[]; bad: st
 function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	const { label, bin } = engine;
 	const { options } = spec;
-	const net = onOffNetwork(spec, label);
+	// Behind a credential manager the container has no network, and one way out that filters.
+	const online = spec.network.mode !== 'none' && (spec.network.mode === 'open' || spec.network.allowed.length > 0);
+	const wayOut = !!spec.keyProxy && online && bin !== 'container';
+	const net = wayOut ? { off: false, unenforceable: [] } : onOffNetwork(spec, label, bin !== 'container');
 	const plan = planMounts(spec, { label, hide: true, protect: true });
 	const { image, dockerfile, block } = chooseImage(spec);
 	const blocks = block ? [block] : [];
@@ -58,6 +62,8 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	const { ports, bad } = parsePorts(options.ports);
 	if (bad.length) blocks.push(`Published ports must look like 3000 or 8080:3000, not ${bad.join(', ')}.`);
 	if (ports.length && net.off) warnings.push('Published ports do nothing while the network is off.');
+	if (ports.length && wayOut) warnings.push('Published ports are not opened: behind a credential manager the container has no network of its own.');
+	if (wayOut && options.runtime) blocks.push('gVisor and Kata keep the network to themselves, so the agent could not reach the credential manager. Use the default runtime, or let the sandbox handle the keys.');
 
 	const uid = process.getuid?.() ?? 0;
 	const gid = process.getgid?.() ?? 0;
@@ -65,7 +71,8 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	const files: GeneratedFile[] = [];
 	const args: string[] = ['--init', '--workdir', spec.workspace];
 	if (bin !== 'container') {
-		args.push('--hostname', 'sandbox', '--label', `serebro=${spec.name}`, '--security-opt', 'no-new-privileges');
+		if (!wayOut) args.push('--hostname', 'sandbox');
+		args.push('--label', `serebro=${spec.name}`, '--security-opt', 'no-new-privileges');
 		if (options.runtime) args.push('--runtime', options.runtime);
 	}
 	args.push('--cap-drop', 'ALL');
@@ -81,7 +88,7 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	}
 	if (net.off) {
 		if (engine.canCutNetwork) args.push('--network', 'none');
-	} else for (const p of ports) args.push('--publish', `127.0.0.1:${p.includes(':') ? p : `${p}:${p}`}`);
+	} else if (!wayOut) for (const p of ports) args.push('--publish', `127.0.0.1:${p.includes(':') ? p : `${p}:${p}`}`);
 	if (options.memory) args.push('--memory', options.memory);
 	if (options.cpus) args.push('--cpus', options.cpus);
 
@@ -102,12 +109,23 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	const env: Record<string, string> = { ...spec.env, HOME: spec.home };
 	for (const [k, v] of Object.entries(env)) args.push('--env', `${k}=${v}`);
 	// By name only, so the values never show up in the process list.
-	args.push('--env', 'TERM', ...spec.credentials.direct.flatMap((name) => ['--env', name]));
+	args.push('--env', 'TERM', ...[...new Set([...spec.credentials.direct, ...(spec.keyProxy?.names ?? []), ...(wayOut ? wayOutEnv() : [])])].flatMap((v) => ['--env', v]));
 
 	if (!net.off && spec.platform === 'darwin' && bin !== 'container')
 		warnings.push("With the network open, the agent can also reach services on this machine's localhost through host.docker.internal, including Serebro itself.");
 	if (dockerfile) files.unshift({ name: 'Dockerfile', content: dockerfile });
-	const run = (...mode: string[]) => line(bin, 'run', '--rm', ...mode, ...args, image || 'IMAGE');
+	const direct = (mode: string) => line(bin, 'run', '--rm', mode, ...args, image || 'IMAGE');
+	if (wayOut)
+		files.push({
+			name: WAY_OUT_SCRIPT,
+			content: wayOutScript({
+				engine: bin,
+				name: spec.name,
+				platform: spec.platform,
+				command: `${bin} run --rm "$mode" --network "container:$out" --label "${BEHIND}=$out" --mount "type=bind,source=$certs,target=${CERTS_INSIDE},readonly" ${line(...args, image || 'IMAGE')}`
+			})
+		});
+	const run = wayOut ? (mode: string) => line('/bin/sh', path.join(spec.dir, WAY_OUT_SCRIPT), mode) : direct;
 	return {
 		settings: { image: image || null, ...(dockerfile ? { dockerfile: dockerfile.trimEnd().split('\n') } : {}), arguments: pairs(args) },
 		files,
@@ -119,12 +137,14 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 		createDirs: plan.createDirs,
 		mustBeMissing: plan.mustBeMissing,
 		filesNote: `Nothing else from this machine is in the container. The rest of what the agent sees comes from the image, and its changes there are thrown away when it stops.`,
-		networkNote: net.off
+		networkNote: wayOut
+			? 'The container has no network of its own, only one way out: the credential manager. It refuses every other website, this machine and other devices on your network.'
+			: net.off
 			? 'The container has no network at all.'
 			: 'The container can reach any website, and other devices on your network.',
 		exec: `${run('-i')} /bin/sh -c`,
 		launch: {
-			setup: dockerfile ? [buildStep(bin, image, path.join(spec.dir, 'Dockerfile'))] : [],
+			setup: [...(dockerfile ? [buildStep(bin, image, path.join(spec.dir, 'Dockerfile'))] : []), ...(wayOut ? [wayOutSetup(bin)] : [])],
 			run: `${run('-it')} ${line(...spec.argv)}`
 		}
 	};
@@ -152,9 +172,9 @@ const capabilities = (over: Partial<SandboxPlugin['capabilities']> = {}): Sandbo
 	hide: { support: 'yes', note: 'Paths that exist when it starts' },
 	protect: { support: 'yes', note: 'Paths that exist when it starts.' },
 	offline: { support: 'yes' },
-	domains: { support: 'no', note: 'The network is on or off' },
-	masking: { support: 'no' },
-	ports: { support: 'yes' },
+	domains: { support: 'no', note: 'The network is on or off. A list needs a credential manager.' },
+	masking: { support: 'no', note: 'Only with a credential manager' },
+	ports: { support: 'yes', note: 'Not together with a credential manager' },
 	home: { support: 'yes', note: 'Logins kept in files. A login in the macOS keychain does not carry over.' },
 	...over
 });
@@ -176,6 +196,7 @@ export const docker: SandboxPlugin = {
 	summary: 'The agent runs in a container that has only the folders you grant. Add gVisor or Kata as the runtime for a stronger wall.',
 	capabilities: capabilities(),
 	traits: TRAITS_OF_A_CONTAINER,
+	keyProxy: 'only-way-out',
 	options: [
 		IMAGE_OPTION,
 		{
@@ -214,10 +235,11 @@ export const podman: SandboxPlugin = {
 	summary: 'Like Docker, without a background service and without root.',
 	capabilities: capabilities(),
 	traits: TRAITS_OF_A_CONTAINER,
+	keyProxy: 'only-way-out',
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'On SELinux machines its label separation is turned off for this container, because relabelling your home folder would break other programs.'],
 	settingsLabel: 'podman run arguments',
-	verified: 'docs',
+	verified: 'run',
 	checks(platform) {
 		if (platform === 'win32') return unsupported(platform, 'Run Serebro inside WSL2.');
 		const cli = tool('podman', 'podman', 'Install Podman: https://podman.io/docs/installation');
@@ -234,7 +256,12 @@ export const appleContainer: SandboxPlugin = {
 	kind: 'microvm',
 	platforms: ['darwin'],
 	summary: "Apple's own container tool. Each container gets its own small virtual machine.",
-	capabilities: capabilities({ offline: { support: 'no', note: 'No documented way to turn it off' } }),
+	capabilities: capabilities({
+		offline: { support: 'no', note: 'No documented way to turn it off' },
+		domains: { support: 'no', note: 'The network cannot be limited' },
+		masking: { support: 'no' },
+		ports: { support: 'yes' }
+	}),
 	traits: TRAITS_OF_A_CONTAINER,
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'Needs a Mac with Apple silicon and macOS 26.'],

@@ -35,7 +35,12 @@ cp examples/plugins/my-tools.mjs .serebro/plugins/
 
 `compile` must list every rule the sandbox cannot enforce under `unenforceable`. Serebro then refuses to start the environment and shows your message. If you leave a rule out of that list, the panel will claim a protection that is not there.
 
-If the sandbox can hide files that no rule mentions, say so with `capabilities.reads` and follow `spec.files.reads`. Set `keyProxy: true` only if it has a filtering proxy of its own that can pass allowed traffic on to another proxy (`spec.keyProxy`).
+If the sandbox can hide files that no rule mentions, say so with `capabilities.reads` and follow `spec.files.reads`.
+
+To let it work with a credential manager, set `keyProxy` and follow `spec.keyProxy`:
+
+- `'own-filter'` if it has a filtering proxy of its own that can pass allowed traffic on to another proxy.
+- `'only-way-out'` if it can make the manager the agent's only connection. The manager then limits the websites too. Blocking everything else must not depend on the agent using the proxy settings.
 
 **For a credential manager**, `compile` receives the keys, each with its hosts and the file its value is in, and returns the start of a command. Serebro puts that in front of the sandbox. It must give the sandbox placeholders and set `SEREBRO_KEY_PROXY`. It never receives a key's value.
 

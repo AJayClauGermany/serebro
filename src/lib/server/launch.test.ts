@@ -113,7 +113,7 @@ describe('launch', () => {
 
 	it('writes masked keys to a file only their manager reads, and removes it with the key', async () => {
 		vi.spyOn(varlock, 'checks').mockReturnValue([{ name: 'varlock', ok: true, detail: 'yes' }]);
-		register('sandbox', { ...fake, id: 'fake-filter', keyProxy: true }, 'test');
+		register('sandbox', { ...fake, id: 'fake-filter', keyProxy: 'own-filter' }, 'test');
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const store = yield* Store;

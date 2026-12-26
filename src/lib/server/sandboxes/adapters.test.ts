@@ -50,6 +50,84 @@ const open = { network: { mode: 'open' as const } };
 const key = (mode: 'direct' | 'masked', injectHosts: string[] = []) => ({ credentials: [{ name: 'ANTHROPIC_API_KEY', mode, injectHosts }] });
 const SECRET = { ANTHROPIC_API_KEY: 'sk-very-secret' };
 
+const file = (c: ReturnType<typeof compile>, name: string) => c.plan.files.find((f) => f.name === name)!.content;
+
+describe('fence', () => {
+	const json = (over?: Over, platform?: NodeJS.Platform) => JSON.parse(file(compile('fence', over, {}, platform), 'fence.json'));
+
+	it('writes the rules it is given', () => {
+		const s = json({ filesystem: { denyRead: ['secret.txt'], denyWrite: ['.env'] }, network: { allowedDomains: ['a.com'], deniedDomains: ['b.com'] } });
+		expect(s.network).toMatchObject({ deniedDomains: ['b.com'], allowLocalOutbound: false });
+		expect(s.network.allowedDomains).toEqual(expect.arrayContaining(['a.com', 'api.anthropic.com']));
+		expect(s.filesystem.denyRead).toContain(path.join(ws, 'secret.txt'));
+		expect(s.filesystem.denyWrite).toContain(path.join(ws, '.env'));
+		expect(s.filesystem.defaultDenyRead).toBe(false);
+		expect(json({ filesystem: { reads: 'listed' } }).filesystem.defaultDenyRead).toBe(true);
+	});
+
+	it('refuses what it cannot hold the agent to', () => {
+		expect(compile('fence', open).report.blocked).toMatch(/cannot be opened completely/);
+		// The agent could rename the folder around it.
+		expect(compile('fence', { filesystem: { denyRead: ['private/open'] } }).report.blocked).toMatch(/cannot be hidden for good/);
+		expect(compile('fence', { filesystem: { denyWrite: ['nope.txt'] } }).report.blocked).toMatch(/does not exist yet/);
+		expect(compile('fence', { filesystem: { denyWrite: ['nope.txt'] } }, {}, 'darwin').report.blocked).toBeNull();
+		expect(compile('fence', { network: { allowedDomains: ['*'] } }).report.blocked).toMatch(/cannot use the website/);
+	});
+
+	it('keeps the folder around a protected path in place', () => {
+		fs.writeFileSync(path.join(ws, 'private', 'keep.txt'), 'x');
+		const run = compile('fence', { filesystem: { denyWrite: ['private/keep.txt'] } }).plan.launch.run;
+		const at = (flag: string, p: string) => run.indexOf(`${flag} '${path.join(ws, p)}'`);
+		expect(at('--expose-host-path-rw', 'private')).toBeGreaterThan(-1);
+		expect(at('--expose-host-path', 'private/keep.txt')).toBeGreaterThan(at('--expose-host-path-rw', 'private'));
+	});
+
+	it('reads its own settings back', () => {
+		const text = file(compile('fence', { filesystem: { reads: 'open', denyRead: ['secret.txt'] }, network: { deniedDomains: ['b.com'] } }), 'fence.json');
+		const back = getSandbox('fence').import!.parse(text);
+		expect(back.network).toMatchObject({ mode: 'limited', deniedDomains: ['b.com'] });
+		expect(back.filesystem).toMatchObject({ reads: 'open', denyRead: expect.arrayContaining([path.join(ws, 'secret.txt')]) });
+		expect(getSandbox('fence').import!.parse('{ "extends": "code", "command": { "deny": ["x"] }, }').ignored.join()).toMatch(/extends.*command\.deny/);
+	});
+});
+
+describe('yolobox, Agent Safehouse and smolvm', () => {
+	it('yolobox never starts from the project, whose settings file the agent can write', () => {
+		const c = compile('yolobox', { ...open, filesystem: { denyRead: ['secret.txt', 'private'], denyWrite: ['.env'] } });
+		expect(c.report.blocked).toBeNull();
+		const script = file(c, 'yolobox.sh');
+		expect(script).toMatch(/^mkdir -p \S+\/yolobox && cd \S+\/yolobox \|\| exit 1$/m);
+		expect(script).toContain('--no-project');
+		expect(script).toContain(`--tmpfs=${path.join(ws, 'private')}`);
+		expect(script).toContain(`${path.join(ws, '.env')}:${path.join(ws, '.env')}:ro`);
+		expect(compile('yolobox', { ...open, harness: 'goose' }).report.blocked).toMatch(/not in yolobox's image/);
+	});
+
+	it('Safehouse gets the stricter rules last, and a link cannot be swapped', () => {
+		const c = compile('safehouse', { ...open, filesystem: { denyRead: ['private'], allowRead: ['private/open'], denyWrite: ['link', 'a/b.txt'] } }, {}, 'darwin');
+		expect(c.report.blocked).toBeNull();
+		const p = file(c, 'serebro.sb');
+		const hide = p.indexOf(`(deny file-read* file-read-data file-read-metadata file-write* (subpath "${path.join(ws, 'private')}"))`);
+		expect(hide).toBeGreaterThan(-1);
+		expect(p.indexOf(`(allow file-read* file-read-data file-read-metadata (subpath "${path.join(ws, 'private', 'open')}"))`)).toBeGreaterThan(hide);
+		for (const locked of [path.join(ws, 'link'), path.join(root, 'lib'), path.join(ws, 'a', 'b.txt')]) expect(p).toContain(`(subpath "${locked}")`);
+		expect(p).toContain(`(literal "${path.join(ws, 'a')}")`);
+		expect(p).toContain('(deny network-outbound (remote ip "localhost:*"))');
+		expect(c.plan.launch.run).toContain('--trust-workdir-config=false');
+		expect(file(compile('safehouse', { network: { mode: 'none' } }, {}, 'darwin'), 'serebro.sb')).toContain('\n(deny network-outbound)\n');
+	});
+
+	it('smolvm keeps private addresses closed, and shares folders only', () => {
+		const run = (over?: Over) => compile('smolvm', over).plan.launch.run;
+		expect(run({ network: { allowedDomains: ['*.example.com'] } })).toMatch(/--net --block-private --enforce-sni .*--allow-host-pattern '\*\.example\.com'/);
+		expect(run(open)).toMatch(/--net --block-private/);
+		expect(run({ network: { mode: 'none' } })).not.toContain('--net');
+		expect(compile('smolvm', { network: { allowedDomains: ['*.example.com'], deniedDomains: ['bad.example.com'] } }).report.blocked).toMatch(/bad\.example\.com cannot be blocked/);
+		fs.writeFileSync(path.join(root, 'notes.txt'), 'x');
+		expect(compile('smolvm', { filesystem: { allowRead: [path.join(root, 'notes.txt')] } }).report.blocked).toMatch(/can only share folders/);
+	});
+});
+
 describe('every sandbox', () => {
 	for (const s of SANDBOXES) {
 		it(`${s.id}: never writes a secret value into its plan`, () => {

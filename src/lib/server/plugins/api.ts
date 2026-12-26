@@ -75,6 +75,8 @@ export interface SandboxSpec {
 	keyProxy?: {
 		/** Folder with its certificates. The agent must be able to read it. */
 		certDir: string;
+		/** Variables that hold a placeholder. A sandbox that starts without variables has to pass them on. */
+		names: string[];
 	};
 	/** The real location of a path: `~` expanded, relative to the workspace, symlinks followed. */
 	resolve(p: string): string;
@@ -141,12 +143,17 @@ export interface SandboxPlugin {
 	/** What it does where no rule says anything. Shown when an environment moves to or from it. Leave out what you do not know. */
 	traits?: Traits | ((platform: NodeJS.Platform) => Traits);
 	/**
-	 * True when it can stand behind a credential manager: it has a filtering proxy of its own that
-	 * passes what it lets through on to `SandboxSpec.keyProxy`. The filter matters. A manager's proxy
-	 * runs on this machine and takes requests to any address, this machine's localhost included, so
-	 * an agent must never be able to talk to it directly.
+	 * How it can be paired with a credential manager, if at all. A manager's proxy runs on this
+	 * machine and can reach any address, this machine's localhost included. So something must decide
+	 * which requests get to it or through it:
+	 *
+	 * - `own-filter`: the sandbox's own proxy filters, and passes what it lets through on to
+	 *   `SandboxSpec.keyProxy`.
+	 * - `only-way-out`: the manager filters. The sandbox must then make sure that `SandboxSpec.keyProxy`
+	 *   is the only thing the agent can connect to, by enforcement and not by setting HTTPS_PROXY.
+	 *   This also gives a sandbox that can only turn the network on or off a list of websites.
 	 */
-	keyProxy?: boolean;
+	keyProxy?: 'own-filter' | 'only-way-out';
 	options?: SandboxOption[];
 	quirks?: string[];
 	/** What its generated settings are called in the UI. */
@@ -188,6 +195,8 @@ export interface CredentialSpec {
 		file?: string;
 	}>;
 	options: Record<string, string>;
+	/** Set when the manager must filter: let requests to these hosts through and refuse all others. Only for plugins with `filters`. */
+	network?: { allowed: string[]; denied: string[] };
 	/** Real locations of the folders and files the agent can write. */
 	writable: string[];
 	resolve(p: string): string;
@@ -203,7 +212,8 @@ export interface CredentialPlan {
 	/**
 	 * Start of a shell command that runs the command after it, which will be the sandbox, with
 	 * placeholders in place of the keys and HTTPS_PROXY pointing at the manager. It also sets
-	 * SEREBRO_KEY_PROXY to the manager's host:port on this machine.
+	 * SEREBRO_KEY_PROXY to the manager's host:port on this machine, and SSL_CERT_FILE and the like
+	 * to a file `all.pem` in a folder of this run in `certDir`.
 	 */
 	wrap: string;
 	/** Its own files the agent must not read. */
@@ -222,6 +232,8 @@ export interface CredentialManagerPlugin {
 	quirks?: string[];
 	verified?: 'run' | 'config' | 'docs';
 	checks(platform: NodeJS.Platform): SystemCheck[];
+	/** True when its proxy can refuse every host that is not in `CredentialSpec.network`. Needed to pair with an `only-way-out` sandbox. */
+	filters?: boolean;
 	/** True when, with these options, it looks up keys that have no value saved in Serebro. */
 	fetches?(options: Record<string, string>): boolean;
 	/** Pure apart from looking at the disk. Never gets a key's value, only the file it is in. */

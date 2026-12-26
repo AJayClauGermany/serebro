@@ -31,7 +31,7 @@ export function describeSandbox(p: SandboxPlugin, from?: string, platform: NodeJ
 		summary: p.summary,
 		capabilities: p.capabilities,
 		traits: traitsOf(p, platform),
-		pairs: !!p.keyProxy,
+		pairs: p.keyProxy ?? null,
 		options: p.options ?? [],
 		quirks: p.quirks ?? [],
 		policyFiles: !!p.policyFiles,

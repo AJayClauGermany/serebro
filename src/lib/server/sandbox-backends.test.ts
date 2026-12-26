@@ -13,7 +13,7 @@ const info = (id: string, label: string, bin: string, ok: boolean): SandboxBacke
 	capabilities: getSandbox('srt').capabilities,
 	options: [],
 	traits: {},
-	pairs: false,
+	pairs: null,
 	quirks: [],
 	policyFiles: false,
 	chat: true,

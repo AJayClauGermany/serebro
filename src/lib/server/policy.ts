@@ -334,12 +334,21 @@ export function compilePolicy(
 
 	const certDir = certDirFor(env.id);
 	let keys: CredentialPlan | null = null;
-	if (manager && managed.length) {
+	// Behind some sandboxes the manager also decides which sites can be reached. That is worth having without any key.
+	const managerFilters = !!manager?.filters && sandbox.keyProxy === 'only-way-out';
+	const filterOnly = managerFilters && sandbox.capabilities.domains.support === 'no' && mode === 'limited' && allowed.length > 0;
+	if (manager && (managed.length || filterOnly)) {
 		if (!sandbox.keyProxy)
 			blocks.push(
 				sandbox.capabilities.masking.support !== 'no'
 					? `${sandbox.label} cannot be paired with ${manager.label}. It can mask keys itself: choose "The sandbox" under Credentials.`
-					: `${sandbox.label} cannot be paired with ${manager.label}: the agent would talk to ${manager.label} directly, and through it reach services on this machine. Pick a sandbox with a filtering proxy of its own, or make the keys Direct and choose "The sandbox" under Credentials.`
+					: `${sandbox.label} cannot be paired with ${manager.label}: it has no way to make ${manager.label} the agent's only way out. Pick a sandbox that can, or make the keys Direct and choose "The sandbox" under Credentials.`
+			);
+		else if (sandbox.keyProxy === 'only-way-out' && !manager.filters)
+			blocks.push(`${sandbox.label} cannot be paired with ${manager.label}: the agent would reach services on this machine through it, because ${manager.label} cannot limit websites. Pick a sandbox with a filtering proxy of its own.`);
+		else if (managerFilters && mode === 'open')
+			blocks.push(
+				`The network cannot be open with ${sandbox.label} and ${manager.label} together: ${manager.label} runs on this machine, so the agent could reach services on localhost through it, including Serebro. Choose "Only these websites" under Network.`
 			);
 		else {
 			const failed = manager.checks(platform).filter((c) => !c.ok);
@@ -351,6 +360,7 @@ export function compilePolicy(
 					certDir,
 					keys: managed.map((k) => ({ ...k, ...(secretFiles.some((f) => f.name === KEY_FILE + k.name) ? { file: path.join(generatedDir(env.id), KEY_FILE + k.name) } : {}) })),
 					options: managerOptions,
+					...(managerFilters ? { network: { allowed: mode === 'limited' ? allowed.map((e) => e.value) : [], denied: denied.map((e) => e.value) } } : {}),
 					writable: readWrite.map((e) => resolve(e.value)),
 					resolve,
 					stat: statKind,
@@ -381,7 +391,7 @@ export function compilePolicy(
 		argv: [harness.binary, ...harness.args({ model, approval })],
 		options: Object.fromEntries((sandbox.options ?? []).map((o) => [o.id, env.sandboxOptions?.[o.id] || o.default])),
 		...(file ? { policyFile: fileConfig } : {}),
-		...(keys ? { keyProxy: { certDir } } : {}),
+		...(keys ? { keyProxy: { certDir, names: managed.map((k) => k.name) } } : {}),
 		upstreamProxy: proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
 		resolve,
 		locate: (p) => path.join(canonicalPath(path.dirname(absolute(p))), path.basename(absolute(p))),

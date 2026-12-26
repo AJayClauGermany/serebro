@@ -17,6 +17,7 @@ Set these in the terminal before starting Serebro. A value Serebro cannot unders
 | `SEREBRO_TURN_TIMEOUT` | `60 minutes` | The longest one task in a browser chat may run. Write a duration such as `90 minutes`. `Infinity` turns the limit off. |
 | `SEREBRO_IDLE_TIMEOUT` | `15 minutes` | How long a browser chat may go without output before it is stopped. Same format. |
 | `SEREBRO_NONO_BIN` | Found on `PATH` | Full path to the `nono` program. |
+| `SEREBRO_FENCE_BIN` | Found on `PATH` | Full path to the `fence` program. |
 | `SEREBRO_SRT_BIN` | The bundled copy | Full path to a different sandbox-runtime program. |
 | `SEREBRO_VARLOCK_BIN` | Found on `PATH` | Full path to the `varlock` program. |
 | `SEREBRO_ALLOWED_HOSTS` | none | Extra host names Serebro answers to, separated by commas. |

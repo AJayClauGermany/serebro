@@ -490,6 +490,9 @@
 							<strong>{m.label}</strong>: {m.summary}
 							{#if !m.available}<span class="tag bad">not installed</span>{/if}
 							{#if !backend.pairs}<span class="tag bad">not with {backend.label}</span>{/if}
+							{#if backend.pairs === 'only-way-out' && backend.capabilities.domains.support === 'no'}
+								With {backend.label} it also limits which websites the agent can reach, even without any key.
+							{/if}
 						</span>
 					</label>
 				{/each}

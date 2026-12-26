@@ -53,7 +53,7 @@ At the bottom, **Raw …** shows the exact configuration given to the sandbox, i
 
 ## Sandbox checks
 
-**Run checks** on the environment page runs harmless commands inside the sandbox and compares each result with what the rules say should happen. It works with sandbox-runtime, nono, Docker, Podman, Apple container and microsandbox. With a container, the first run also builds the image.
+**Run checks** on the environment page runs harmless commands inside the sandbox and compares each result with what the rules say should happen. It works with sandbox-runtime, nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, microsandbox and smolvm. With a container, the first run also builds the image.
 
 Each row shows the check, what was **expected** (`allowed` or `blocked`) and the **result**: `pass` when the outcome matched, `FAIL` when it did not. Click **output** under a check to see what the command printed.
 

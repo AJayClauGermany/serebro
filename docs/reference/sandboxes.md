@@ -9,12 +9,16 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 | | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Local ports | Uses your logins |
 |---|---|---|---|---|---|---|---|---|
 | **sandbox-runtime (srt)** | On this machine | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| **nono** | On this machine | macOS only | No | Yes | Yes | No | Linux only | Yes |
-| **Docker** | Container | Yes | Yes | Yes | No | No | Yes | Yes |
-| **Podman** | Container | Yes | Yes | Yes | No | No | Yes | Yes |
+| **nono** | On this machine | macOS only | No | Yes | Yes | With Varlock | Linux only | Yes |
+| **Fence** | On this machine | Yes. On Linux, only directly inside the folder | Yes | Yes | Yes | With Varlock | Yes | Yes |
+| **Agent Safehouse** | On this machine | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
+| **Docker** | Container | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
+| **Podman** | Container | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
+| **yolobox** | Container | Yes | Yes | Yes | With Varlock | With Varlock | No | No |
 | **Apple container** | MicroVM | Yes | Yes | No | No | No | Yes | Yes |
 | **Docker Sandboxes (sbx)** | MicroVM | No | Yes | Yes | [Needs setup](#docker-sandboxes) | Yes | Yes | No |
 | **microsandbox** | MicroVM | No | No | Yes | Yes | Yes | Yes | No |
+| **smolvm** | MicroVM | No | No | Yes | Yes | With Varlock | Yes | No |
 | **brig** | MicroVM | No | No | Yes | Yes | No | Yes | No |
 | **OpenShell** | MicroVM | No | No | Yes | Yes | No | Yes | No |
 | **asb** | Container | No | No | Yes | No | No | No | Yes |
@@ -23,7 +27,7 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 - **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
 - **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
 
-- **Mask keys** is what the sandbox does itself. nono can also have keys masked by [Varlock](#credential-managers).
+- **With Varlock**: the sandbox cannot do it alone, but can when paired with that [credential manager](#credential-managers).
 
 ## What they do where no rule says anything
 
@@ -33,9 +37,12 @@ These are the differences Serebro points out when you [switch](../how-to/switch-
 |---|---|---|---|---|---|---|
 | **sandbox-runtime** | Readable, unless you choose **Hide them** | Its config folder is shared | Hidden on Linux | Blocked | Your files | Yours |
 | **nono** | Hidden | Its config folder is shared | Visible | Blocked | Your files | Yours |
+| **Fence** | Readable, unless you choose **Hide them** | Its config folder is shared | Hidden on Linux | Blocked | Your files | Yours |
+| **Agent Safehouse** | Hidden, except the folders of common tools | Its config folder is shared | Not known | Reachable | Your files | Yours |
+| **yolobox** | Hidden | Its own | Hidden | Reachable | Your files | The image's |
 | **Docker, Podman, Apple container, asb** | Hidden | Its config folder is shared | Hidden | Reachable | Your files | The image's |
 | **Docker Sandboxes, brig** | Hidden | Its own | Hidden | Not known | Your files | The image's |
-| **microsandbox** | Hidden | Its own | Hidden | Blocked | Your files | The image's |
+| **microsandbox, smolvm** | Hidden | Its own | Hidden | Blocked | Your files | The image's |
 | **OpenShell** | Hidden | Its own | Hidden | Not known | A copy | The image's |
 | **Vercel Sandbox** | Hidden | Its own | Hidden | Blocked | A copy | The image's |
 
@@ -43,19 +50,38 @@ These are the differences Serebro points out when you [switch](../how-to/switch-
 
 ## Credential managers
 
-A credential manager handles keys and nothing else, in front of a sandbox.
+A credential manager keeps the real keys away from the agent. **[Varlock](https://varlock.dev/sandboxes/overview/)** is the one built in. It needs the `varlock` program. How it works together depends on the sandbox:
 
-| | Works with | Needs | Tested |
-|---|---|---|---|
-| **[Varlock](https://varlock.dev/sandboxes/overview/)** | sandbox-runtime, nono | The `varlock` program | Run, on Linux |
+| Sandbox | Who limits websites | Tested together |
+|---|---|---|
+| **sandbox-runtime, nono** | The sandbox | Run, on Linux |
+| **Fence, Docker, Podman, yolobox** | Varlock, as the agent's only connection | Run, on Linux. Podman as root |
+| **smolvm** | Varlock, as the agent's only connection | The connection was run, with a container in place of the virtual machine |
+| **Agent Safehouse** | Varlock, as the agent's only connection | Not run |
 
-Others are refused, because the sandbox must filter requests before the manager sees them. See [Who handles the keys](../explanation/safety-model.md#who-handles-the-keys).
+Where Varlock limits the websites:
+
+- The network must be **Only these websites** or **Off**. **Any website** is refused.
+- Published ports are not opened, because the sandbox has no network of its own.
+- Docker, Podman and yolobox get two small helper containers (`alpine/socat`) for each run. They are removed when it ends.
+- Docker with gVisor or Kata as its runtime cannot be paired.
+
+These cannot be paired with it:
+
+| Sandbox | Why |
+|---|---|
+| **microsandbox, Docker Sandboxes** | They mask keys themselves |
+| **Apple container, asb, brig, OpenShell** | Serebro has no way to make Varlock the only connection |
+| **Vercel Sandbox** | It runs elsewhere and cannot reach Varlock on your machine |
+
+ See [Who handles the keys](../explanation/safety-model.md#who-handles-the-keys).
 
 ## How far each was tested
 
 | Level | Sandboxes | What it means |
 |---|---|---|
 | **Run** | sandbox-runtime, nono, Docker | The checks and Claude Code were run in it, on Linux. |
+| **Run** | Fence, Podman (as root), yolobox | The checks and a small test program in place of the agent were run in it, on Linux. |
 | **Config** | microsandbox | Its own tool accepted the settings Serebro writes. No agent has been run in it. |
 | **Docs** | All others | Written from the vendor's documentation. Not run yet. |
 
@@ -67,7 +93,8 @@ With anything but the first group, open **What it runs** on the environment page
 |---|---|---|---|
 | **sandbox-runtime** | Yes | Yes | Yes |
 | **nono** | Yes | Yes | Yes |
-| **Docker, Podman, Apple container** | No | Yes | No |
+| **Fence** | Yes | Yes | Yes |
+| **Docker, Podman, Apple container, yolobox, smolvm, Agent Safehouse** | No | Yes | No |
 | **microsandbox** | No | Yes | Yes |
 | **brig, OpenShell, Vercel Sandbox** | No | No | Yes |
 | **Docker Sandboxes, asb** | No | No | No |
@@ -80,9 +107,13 @@ All of them can be [started from a terminal](../how-to/launch-from-a-terminal.md
 |---|---|
 | **sandbox-runtime** | Linux: `bubblewrap`, `socat`, `ripgrep`, and a machine that lets bubblewrap start. macOS: `ripgrep`. |
 | **nono** | The `nono` program. On Linux, version 5.13 or newer with Landlock. |
+| **Fence** | The [`fence`](https://github.com/fencesandbox/fence) program. Linux also: `bubblewrap`, `socat`, and a machine that lets bubblewrap start. |
+| **Agent Safehouse** | macOS and [`safehouse`](https://agent-safehouse.dev) |
 | **Docker** | [Docker](https://docs.docker.com/get-started/get-docker/), running |
 | **Podman** | [Podman](https://podman.io/docs/installation) |
 | **Apple container** | A Mac with Apple silicon and macOS 26 |
+| **yolobox** | [yolobox](https://github.com/finbarr/yolobox) and Docker, running |
+| **smolvm** | [smolvm](https://github.com/smol-machines/smolvm), and hardware virtualization. Docker as well, unless you name an image that has the agent and Node.js. |
 | **Docker Sandboxes** | [`sbx`](https://docs.docker.com/ai/sandboxes/). Run `sbx login` once. |
 | **microsandbox** | `npm install -g microsandbox`, and hardware virtualization. Docker as well, unless you name an image that has the agent. |
 | **brig** | [brig](https://github.com/brig-sh/brig) |
@@ -93,6 +124,30 @@ All of them can be [started from a terminal](../how-to/launch-from-a-terminal.md
 On Windows, run Serebro in WSL2.
 
 ## Quirks worth knowing
+
+### Fence
+
+- **Any website** is refused. Fence would then share your machine's own network, `localhost` included.
+- On Linux only paths that exist at the start can be protected, and a hidden path must be directly inside the folder the agent may write.
+- It does not stop the agent from using Unix sockets on Linux. Serebro hides `/run`, where Docker and other services keep theirs. Hide any you keep elsewhere.
+- It does not use your network's proxy, except together with Varlock.
+- It refuses some commands of its own accord, such as `shutdown`. You can turn that off in the **Sandbox** section.
+
+### Agent Safehouse
+
+- It always lets the agent write the folders of common tools, such as `~/.npm` and `~/.cargo`. Add them to the hidden paths if you do not want that.
+
+### yolobox
+
+- All its containers share one home folder, also between projects.
+- A `.yolobox.toml` in your project is ignored on purpose: the agent could write one that gives it your whole disk.
+- It has Claude Code, Codex, Gemini CLI, OpenCode, GitHub Copilot CLI and Pi. For another agent, name an image based on it.
+- The agent runs as the owner of the project folder, and may become root inside the container. Files it makes with `sudo` belong to root.
+
+### smolvm
+
+- It shares folders only, not single files.
+- Without Varlock it has no list of blocked websites.
 
 ### Docker, Podman and Apple container
 

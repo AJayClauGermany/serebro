@@ -102,7 +102,7 @@ describe('a credential manager in front of a sandbox', () => {
 		...over
 	});
 	const SECRET = { ANTHROPIC_API_KEY: 'sk-very-secret' };
-	const compile = (id: string, over = {}, secrets: Record<string, string> = SECRET) => compilePolicy(env(over), secrets, { id, label: getSandbox(id).label, reason: '', unavailable: null }, 'linux');
+	const compile = (id: string, over = {}, secrets: Record<string, string> = SECRET, platform: NodeJS.Platform = 'linux') => compilePolicy(env(over), secrets, { id, label: getSandbox(id).label, reason: '', unavailable: null }, platform);
 
 	it.each(['srt', 'nono'])('%s: keeps the real value out of every variable and generated file', (id) => {
 		const c = compile(id);
@@ -116,9 +116,35 @@ describe('a credential manager in front of a sandbox', () => {
 		expect(c.plan.files.find((f) => f.name === 'keys.env.schema')?.content).toContain('domain=["api.anthropic.com"]');
 	});
 
-	it('refuses sandboxes without a filter between the agent and the manager', () => {
-		expect(compile('docker', { network: { ...env().network, mode: 'open' } }).report.blocked).toMatch(/Docker cannot be paired with Varlock.*reach services on this machine/);
+	it.each(['docker', 'podman', 'yolobox', 'smolvm', 'fence', 'safehouse'])('%s: does the filtering where it is the only way out', (id) => {
+		const c = compile(id, {}, SECRET, id === 'safehouse' ? 'darwin' : 'linux');
+		expect(c.report.blocked).toBeNull();
+		expect(JSON.stringify([c.env, c.plan, c.report])).not.toContain('sk-very-secret');
+		const schema = c.plan.files.find((f) => f.name === 'keys.env.schema')!.content;
+		expect(schema).toContain('egress="strict"');
+		expect(schema).not.toContain('egress="permissive"');
+		// Every script it comes with is one the shell can read.
+		for (const f of c.plan.files.filter((f) => f.name.endsWith('.sh'))) expect(() => execFileSync('sh', ['-n'], { input: f.content }), f.name).not.toThrow();
+	});
+
+	it('leaves the filtering to a sandbox that sends it only what is allowed', () => {
+		for (const id of ['srt', 'nono']) expect(compile(id).plan.files.find((f) => f.name === 'keys.env.schema')!.content).toContain('egress="permissive"');
+	});
+
+	it('refuses an open network where it is the only way out, and sandboxes it cannot be that for', () => {
+		expect(compile('docker', { network: { ...env().network, mode: 'open' } }).report.blocked).toMatch(/network cannot be open with Docker and Varlock together/);
+		for (const id of ['asb', 'brig', 'openshell', 'vercel', 'apple-container']) expect(compile(id).report.blocked, id).toMatch(/cannot be paired with Varlock/);
 		expect(compile('microsandbox').report.blocked).toMatch(/can mask keys itself/);
+	});
+
+	it('limits websites without any key, for a sandbox that cannot', () => {
+		const c = compile('docker', { credentials: [], network: { ...env().network, allowedDomains: ['*.example.com'], deniedDomains: ['bad.example.com'] } });
+		expect(c.report.blocked).toBeNull();
+		const schema = c.plan.files.find((f) => f.name === 'keys.env.schema')!.content;
+		expect(schema).toContain('egress="strict"');
+		expect(schema).toContain('*.example.com');
+		expect(schema).toContain('bad.example.com');
+		expect(compile('fence', { credentials: [] }).plan.launch.run).not.toContain('keys.sh');
 	});
 
 	it('stays out of the way when no key needs it', () => {

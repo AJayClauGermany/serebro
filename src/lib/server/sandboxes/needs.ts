@@ -15,6 +15,10 @@ export function systemFolders(platform: NodeJS.Platform): string[] {
 		: ['/bin', '/sbin', '/usr', '/lib', '/lib32', '/lib64', '/etc', '/nix/store', '/run/current-system'];
 }
 
+/** Your name for commits. nono has a group for these. */
+export const gitSettings = (spec: SandboxSpec) =>
+	['~/.gitconfig', '~/.config/git'].filter((p) => spec.stat(spec.resolve(p)) !== null).map((value): AccessEntry => ({ value, source: 'runtime', note: 'Your git settings (for the name on commits)' }));
+
 /**
  * The agent's own program files, the Node.js install it runs on, and the machine's CA bundle
  * when a corporate proxy is in use. Each grant is as narrow as it can be: a program that does

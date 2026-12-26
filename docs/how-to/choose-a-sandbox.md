@@ -7,15 +7,15 @@ Most people can leave **Sandbox** on **Automatic** and skip this page. It uses s
 | You want… | Good choices |
 |---|---|
 | The least setup, using your installed tools and logins | sandbox-runtime, nono |
-| To chat with the agent in the browser | sandbox-runtime, nono |
-| Only certain websites reachable | sandbox-runtime, nono, microsandbox, brig, OpenShell, Vercel Sandbox |
-| Any website reachable, but little of your machine visible | Docker, Podman |
-| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes, or nono with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
-| To hide or protect single files in the project | sandbox-runtime, Docker, Podman, Apple container |
-| A separate virtual machine | microsandbox, Docker Sandboxes, Apple container, or brig on macOS |
+| To chat with the agent in the browser | sandbox-runtime, nono, Fence |
+| Only certain websites reachable | sandbox-runtime, nono, Fence, microsandbox, smolvm, brig, OpenShell, Vercel Sandbox, or Docker, Podman, yolobox and Agent Safehouse with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
+| Any website reachable, but little of your machine visible | Docker, Podman, yolobox |
+| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes, or nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
+| To hide or protect single files in the project | sandbox-runtime, Fence, Agent Safehouse, Docker, Podman, yolobox, Apple container |
+| A separate virtual machine | microsandbox, smolvm, Docker Sandboxes, Apple container, or brig on macOS |
 | Nothing running on your machine | Vercel Sandbox (your project is uploaded) |
 
-Only sandbox-runtime, nono and Docker have been tested by running agents in them. The rest were written from their documentation. Check [how far each was tested](../reference/sandboxes.md#how-far-each-was-tested) before you rely on one.
+Only sandbox-runtime, nono, Docker, Podman, Fence and yolobox have been run. The rest were written from their documentation. Check [how far each was tested](../reference/sandboxes.md#how-far-each-was-tested) before you rely on one.
 
 ## See what is installed
 
@@ -40,4 +40,4 @@ The tags update as you change the form. If the sandbox you want cannot enforce a
 
 ## Check your work
 
-On the environment page, click **Run checks**. It works with sandbox-runtime, nono, Docker, Podman, Apple container and microsandbox. For the others, start the agent and ask it to try something it should not be able to do.
+On the environment page, click **Run checks**. It works with sandbox-runtime, nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, microsandbox and smolvm. For the others, start the agent and ask it to try something it should not be able to do.
