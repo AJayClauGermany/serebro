@@ -54,6 +54,8 @@ const input: EnvironmentInput = {
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentialManager: 'sandbox',
 	credentialManagerOptions: {},
+	credentialSource: 'none',
+	credentialSourceOptions: {},
 	credentials: [{ name: 'KEY', mode: 'direct', injectHosts: [], value: `it's "$HOME" \`x\`` }]
 };
 

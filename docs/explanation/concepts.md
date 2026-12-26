@@ -51,7 +51,9 @@ They also differ where no rule says anything. Some let the agent read every file
 
 ## Credential manager
 
-Some sandboxes can keep the real value of a key away from the agent, others cannot. A credential manager such as [Varlock](https://varlock.dev) does only that job, so it can be paired with a sandbox that does not. It is optional. See [Give the agent API keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys).
+Some sandboxes can keep the real value of a key away from the agent, others cannot. A credential manager does only that job, so it can be paired with a sandbox that does not. [Varlock](https://varlock.dev) and [fnox](https://fnox.jdx.dev) can do it.
+
+A credential manager can also be the place a key comes from, so that you do not save it in Serebro. Varlock, fnox and [SecretSpec](https://secretspec.dev) can do that. The two choices are independent, and both are optional. See [Give the agent API keys](../how-to/manage-credentials.md#let-a-credential-manager-mask-the-keys).
 
 ## Environment
 

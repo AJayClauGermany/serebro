@@ -108,18 +108,23 @@ Always added, and not editable:
 
 | Field | Default | Meaning |
 |---|---|---|
-| **Who masks the keys** | The sandbox | **The sandbox** does it itself, where it can. **Varlock** does it together with a sandbox. With some it also limits the websites. See [Let Varlock handle the keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys). |
-| **Your Varlock schema** | empty | Varlock only. A `.env.schema` file, or its folder, in which keys without a value are looked up at every start. Must not be in a folder the agent can write. |
+| **Who masks the keys** | The sandbox | **The sandbox** does it itself, where it can. **Varlock** and **fnox** do it together with a sandbox. With some they also limit the websites. See [Let a credential manager mask the keys](../how-to/manage-credentials.md#let-a-credential-manager-mask-the-keys). |
+| **More headers a key may be in** | empty | fnox only. It fills keys in only in the usual headers and the ones you add here. |
+| **Private networks it may connect to** | empty | fnox only. It refuses addresses of your own network unless you list them, for example `10.1.0.0/16`. This machine itself cannot be listed. |
+| **Keys you leave without a value** | Leave them out | **Varlock**, **fnox** or **SecretSpec** looks them up by variable name at every start. See [Look keys up instead of saving them](../how-to/manage-credentials.md#look-keys-up-instead-of-saving-them). |
+| **Your Varlock schema**, **Your fnox.toml**, **Your secretspec.toml** | empty | The file of the tool you chose, or its folder. Must not be in a folder the agent can write, nor include a file that is. |
+| **Provider** | empty | SecretSpec only. Where the keys are kept, for example `keyring`. Empty means what `secretspec` is set to. |
+| **Profile** | empty | fnox and SecretSpec only. Empty means their default. |
 
 Each row below that is one environment variable given to the agent.
 
 | Field | Meaning |
 |---|---|
 | **Variable name** | Letters, digits and underscores. Cannot start with a digit. |
-| **Value** | Stored on the Serebro server. Never sent back to the browser: afterwards the box shows only the last four characters. Leave it empty when editing to keep the saved value. |
+| **Value** | Stored on the Serebro server. Never sent back to the browser: afterwards the box shows only the last four characters. Leave it empty when editing to keep the saved value, or to have the key looked up. |
 | **Mode: Direct** (default) | The agent receives the real value. |
-| **Mode: Masked** | The agent receives a placeholder. The real value is swapped in on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes, or another sandbox with Varlock. |
-| **Send the real value only to** | Masked mode only. The hosts that receive the real value. With sandbox-runtime and with Varlock, empty means every allowed domain. The others need at least one host. |
+| **Mode: Masked** | The agent receives a placeholder. The real value is swapped in on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes, or another sandbox with Varlock or fnox. |
+| **Send the real value only to** | Masked mode only. The hosts that receive the real value. With sandbox-runtime, Varlock and fnox, empty means every allowed domain. The others need at least one host. |
 
 The agent receives no other environment variables from your machine, apart from a few Serebro sets itself (such as `TMPDIR`).
 

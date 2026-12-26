@@ -194,7 +194,7 @@ export function onOffNetwork(spec: SandboxSpec, label: string, pairs = false): {
 	if (mode === 'limited')
 		return {
 			off: true,
-			unenforceable: [`The network cannot be limited to a list of domains: ${label} can only turn it on or off. Choose "Any website" or "Off" under Network, ${pairs ? 'pair it with a credential manager that can limit websites (Varlock) under Credentials, ' : ''}or pick a sandbox that can limit websites.`]
+			unenforceable: [`The network cannot be limited to a list of domains: ${label} can only turn it on or off. Choose "Any website" or "Off" under Network, ${pairs ? 'pair it with a credential manager that can limit websites (Varlock or fnox) under Credentials, ' : ''}or pick a sandbox that can limit websites.`]
 		};
 	return {
 		off: false,

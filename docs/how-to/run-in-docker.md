@@ -11,12 +11,12 @@ In a container the agent sees only the folders you give it, not the rest of your
 
 1. Click **+ New environment** and fill in the name, workspace and agent.
 2. In the **Sandbox** section, select **Docker**.
-3. Open **Network access**. Docker by itself can only turn the network on or off. So either choose **Any website**, or keep **Only these websites** and choose **Varlock** under **Credentials**, which [then does the limiting](manage-credentials.md#let-varlock-handle-the-keys). (**Off** also cuts the agent off from its model.)
+3. Open **Network access**. Docker by itself can only turn the network on or off. So either choose **Any website**, or keep **Only these websites** and choose **Varlock** or **fnox** under **Credentials**, which [then does the limiting](manage-credentials.md#let-a-credential-manager-mask-the-keys). (**Off** also cuts the agent off from its model.)
 4. Click **Add environment**.
 5. Click **Run checks**. The first time, this builds the image, which can take a few minutes.
 6. [Start it from your terminal](launch-from-a-terminal.md). Browser chats do not work with containers.
 
-> With **Any website**, nothing stops the agent sending what it can read to the internet. Give it only the folders and keys it needs. If you need to limit websites, pair Docker with Varlock or use [another sandbox](choose-a-sandbox.md).
+> With **Any website**, nothing stops the agent sending what it can read to the internet. Give it only the folders and keys it needs. If you need to limit websites, pair Docker with Varlock or fnox, or use [another sandbox](choose-a-sandbox.md).
 
 ## Use your own image
 

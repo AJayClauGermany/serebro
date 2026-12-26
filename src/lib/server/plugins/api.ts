@@ -185,23 +185,46 @@ export interface CredentialSpec {
 	dir: string;
 	/** Folder to put certificates in, one new folder per run. The agent can read it. */
 	certDir: string;
+	/** The keys to mask. Each has `file` or `lookUp`. */
 	keys: Array<{
 		name: string;
-		/** `direct` keys are only here when the manager has to look them up. */
-		mode: 'masked' | 'direct';
-		/** Where the real value may be sent. Never empty for a masked key. */
+		/** Where the real value may be sent. Never empty. */
 		hosts: string[];
 		/** File that holds the value, when it is saved in Serebro. */
 		file?: string;
+		/** Otherwise, a script that prints the value when it is given the name. Run it with /bin/sh. */
+		lookUp?: string;
 	}>;
+	/** Variables the agent gets with their real value. They are in the environment already and must stay there. */
+	direct: string[];
 	options: Record<string, string>;
 	/** Set when the manager must filter: let requests to these hosts through and refuse all others. Only for plugins with `filters`. */
 	network?: { allowed: string[]; denied: string[] };
+	/** True when this machine reaches the internet through a proxy of its own. */
+	behindProxy: boolean;
 	/** Real locations of the folders and files the agent can write. */
 	writable: string[];
 	resolve(p: string): string;
 	stat(p: string): 'file' | 'dir' | 'other' | null;
 	which(binary: string): string | null;
+}
+
+/** Looking up keys that have no value saved in Serebro. */
+export interface KeySourceSpec {
+	options: Record<string, string>;
+	/** Real locations of the folders and files the agent can write. A file with the instructions must not be in one. */
+	writable: string[];
+	resolve(p: string): string;
+	stat(p: string): 'file' | 'dir' | 'other' | null;
+}
+
+export interface KeySourcePlan {
+	/** Shell commands that print the value of the variable named in `$1`, and fail when there is none. They run on this machine, outside the sandbox. */
+	print: string;
+	blocks?: string[];
+	warnings?: string[];
+	/** Its own files the agent must not read. */
+	denyRead?: AccessEntry[];
 }
 
 export interface CredentialPlan {
@@ -228,16 +251,17 @@ export interface CredentialManagerPlugin {
 	vendor: string;
 	homepage: string;
 	summary: string;
-	options?: SandboxOption[];
 	quirks?: string[];
 	verified?: 'run' | 'config' | 'docs';
 	checks(platform: NodeJS.Platform): SystemCheck[];
+	/** Settings for masking. */
+	options?: SandboxOption[];
 	/** True when its proxy can refuse every host that is not in `CredentialSpec.network`. Needed to pair with an `only-way-out` sandbox. */
 	filters?: boolean;
-	/** True when, with these options, it looks up keys that have no value saved in Serebro. */
-	fetches?(options: Record<string, string>): boolean;
-	/** Pure apart from looking at the disk. Never gets a key's value, only the file it is in. */
-	compile(spec: CredentialSpec): CredentialPlan;
+	/** Masks keys with a proxy. Leave it out if it cannot. Pure apart from looking at the disk. Never gets a key's value, only the file it is in. */
+	compile?(spec: CredentialSpec): CredentialPlan;
+	/** Looks up keys, for example in a vault. Works with every sandbox and every way of masking. Has this, `compile`, or both. */
+	source?: { summary: string; options?: SandboxOption[]; compile(spec: KeySourceSpec): KeySourcePlan };
 }
 
 // ---------- coding agents ----------

@@ -48,19 +48,21 @@ A key you list in **direct** mode is fully visible to the agent. Treat it as sha
 
 ### Who handles the keys
 
-Keeping an agent in and keeping keys away from it are two jobs. Some sandboxes do both. For those that do not, Serebro can put a credential manager such as [Varlock](https://varlock.dev/sandboxes/overview/) in front:
+Keeping an agent in and keeping keys away from it are two jobs. Some sandboxes do both. For those that do not, Serebro can put a credential manager in front, [Varlock](https://varlock.dev/sandboxes/overview/) or [fnox](https://fnox.jdx.dev/guide/proxy):
 
 ```
-agent (placeholder) ──► sandbox's filter: may it go there? ──► Varlock: fills in the key ──► website
+agent (placeholder) ──► sandbox's filter: may it go there? ──► manager: fills in the key ──► website
 ```
 
-The filter matters. Varlock runs on your machine, so left to itself it passes on requests to any address, including services on your own `localhost`, such as Serebro. Something has to check each request first. sandbox-runtime and nono do that themselves, as drawn above. For the others Varlock is set to do it, and to refuse every address that is not on your list:
+The filter matters. The manager runs on your machine, so left to itself it can pass on requests to addresses only your machine should reach. With Varlock that includes your own `localhost`, and so Serebro. Something has to check each request first. sandbox-runtime and nono do that themselves, as drawn above. For the others the manager is set to do it, and to refuse every address that is not on your list:
 
 ```
-agent (placeholder) ──► the only connection it has ──► Varlock: may it go there? fills in the key ──► website
+agent (placeholder) ──► the only connection it has ──► manager: may it go there? fills in the key ──► website
 ```
 
-That is only safe if the agent has no other connection. Telling its programs to use a proxy is not enough, because a program can ignore that. So Serebro takes the network away: Docker, Podman and yolobox containers get none, only a relay to Varlock, and Fence, Agent Safehouse and smolvm block every other connection. Where Serebro cannot do this, it refuses the pair. If you choose **Any website** it refuses too, because that would include your own machine.
+That is only safe if the agent has no other connection. Telling its programs to use a proxy is not enough, because a program can ignore that. So Serebro takes the network away: Docker, Podman and yolobox containers get none, only a relay to the manager, and Fence, Agent Safehouse and smolvm block every other connection. Where Serebro cannot do this, it refuses the pair. If you choose **Any website** it refuses too, because that could include your own machine.
+
+Where a key comes from is a separate choice. It can be saved in Serebro, or looked up at each start with SecretSpec, fnox or Varlock. The look-up runs on your machine, outside the sandbox, and follows a file of yours. If the agent could change that file, it could ask for your other secrets or run commands. So Serebro refuses one in a folder the agent can write, and hides it from the agent.
 
 ## The agent cannot change its own rules
 
@@ -68,7 +70,7 @@ Three things keep the rules out of the agent's reach:
 
 - Serebro's data folder, where environments and keys are stored, is hidden from the agent and not writable.
 - Policy files are never writable from inside the sandbox, including ones that do not exist yet. An agent cannot drop a permissive `.srt-settings.json` into the workspace for Serebro to pick up.
-- Serebro's own web interface only answers requests from your machine and from its own pages. The sandbox-runtime, nono and Fence sandboxes, and any paired with Varlock, also keep the agent away from services on your machine, on Linux.
+- Serebro's own web interface only answers requests from your machine and from its own pages. The sandbox-runtime, nono and Fence sandboxes, and any paired with a credential manager, also keep the agent away from services on your machine, on Linux.
 
 The agent's **own** settings folder is different. It is writable with most sandboxes, because the agent needs it to work. So an agent could change its own settings, such as its approval mode or its MCP servers, and those also apply when you start it without a sandbox. Look at the **Agents** page now and then.
 

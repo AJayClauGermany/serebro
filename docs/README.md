@@ -33,7 +33,7 @@ Set the rules:
 
 - [Give the agent network access](how-to/allow-network-access.md): package installs, extra websites, dev servers.
 - [Control which files the agent can use](how-to/control-file-access.md): share more folders, hide folders, protect files.
-- [Give the agent API keys](how-to/manage-credentials.md): add, replace and mask keys, or let Varlock handle them.
+- [Give the agent API keys](how-to/manage-credentials.md): add, replace and mask keys, or look them up in a vault.
 - [Use your own policy file](how-to/use-a-policy-file.md): keep the rules in a file next to your code.
 
 Work with agents:

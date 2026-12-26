@@ -20,6 +20,8 @@ const env = (over: Partial<StoredEnvironment> = {}): StoredEnvironment => ({
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentialManager: 'sandbox',
 	credentialManagerOptions: {},
+	credentialSource: 'none',
+	credentialSourceOptions: {},
 	credentials: [],
 	createdAt: '',
 	updatedAt: '',

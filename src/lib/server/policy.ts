@@ -10,6 +10,7 @@ import path from 'node:path';
 import { Effect } from 'effect';
 import type { AccessEntry, AccessReport, ApprovalMode, SandboxBackendId } from '#lib/types.ts';
 import { DATA_DIR } from './config.ts';
+import { lookUpScripts } from './credentials/shared.ts';
 import { FileSystemError, SandboxBlocked } from './errors.ts';
 import { approvalFor, getHarness, which } from './harnesses.ts';
 import type { CredentialPlan, SandboxPlan, SandboxSpec } from './plugins/api.ts';
@@ -254,47 +255,55 @@ export function compilePolicy(
 	const maskedSpec: SandboxSpec['credentials']['masked'] = [];
 	const managerId = env.credentialManager ?? 'sandbox';
 	const manager = managerId === 'sandbox' ? undefined : findCredentialManager(managerId);
-	if (managerId !== 'sandbox' && !manager)
-		blocks.push(`Serebro does not know a credential manager called "${managerId}". Put back the plugin that adds it, or let the sandbox handle the keys.`);
+	if (managerId !== 'sandbox' && !manager?.compile)
+		blocks.push(
+			manager
+				? `${manager.label} only looks keys up. Pick something else to mask them.`
+				: `Serebro does not know a credential manager called "${managerId}". Put back the plugin that adds it, or let the sandbox handle the keys.`
+		);
 	const managerOptions = Object.fromEntries((manager?.options ?? []).map((o) => [o.id, env.credentialManagerOptions?.[o.id] || o.default]));
-	/** Keys the manager takes care of. The sandbox only passes on what it is given for them. */
-	const managed: Array<{ name: string; mode: 'masked' | 'direct'; hosts: string[] }> = [];
+	/** Keys the manager masks. The sandbox only passes on the placeholder. */
+	const managed: Array<{ name: string; hosts: string[]; found: boolean }> = [];
+	const sourceId = env.credentialSource ?? 'none';
+	const sourcePlugin = sourceId === 'none' ? undefined : findCredentialManager(sourceId);
+	const source = sourcePlugin?.source;
+	if (sourceId !== 'none' && !source) blocks.push(`Serebro cannot look keys up with "${sourceId}". Put back the plugin that adds it, or save the values in Serebro.`);
+	/** Keys to look up that are not masked by the manager. They are put in the environment. */
+	const fetched: string[] = [];
 	const secretFiles: CompiledPolicy['secretFiles'] = [];
 	for (const c of env.credentials) {
 		const value = secrets[c.name];
-		const lookUp = !value && !!manager?.fetches?.(managerOptions);
+		const lookUp = !value && !!source;
 		if (!value && !lookUp) {
 			missing.push({ value: c.name, source: 'you', note: 'No value saved' });
 			continue;
 		}
-		if (manager && (lookUp || c.mode === 'masked')) {
+		const from = lookUp ? `. Looked up with ${sourcePlugin!.label} at the start` : '';
+		if (manager && c.mode === 'masked') {
 			const own = c.injectHosts.filter(Boolean);
-			const hosts = c.mode === 'direct' ? [] : own.length ? own : allowed.map((a) => a.value).filter((h) => h !== '*');
-			if (c.mode === 'masked' && !hosts.length) blocks.push(`${c.name} cannot be masked without hosts: list the hosts its real value may be sent to.`);
-			managed.push({ name: c.name, mode: c.mode, hosts });
+			const hosts = own.length ? own : allowed.map((a) => a.value).filter((h) => h !== '*');
+			if (!hosts.length) blocks.push(`${c.name} cannot be masked without hosts: list the hosts its real value may be sent to.`);
+			managed.push({ name: c.name, hosts, found: lookUp });
 			if (value) secretFiles.push({ name: `${KEY_FILE}${c.name}`, content: value });
-			const from = lookUp ? ` Looked up by ${manager.label} at the start.` : '';
-			if (c.mode === 'direct') direct.push({ value: c.name, source: 'you', note: `Agent can read the real value.${from}` });
-			else {
-				masked.push({ value: c.name, source: 'you', note: `Agent sees a placeholder. Real value sent only to ${own.length ? own.join(', ') : 'allowed domains'}.${from}` });
-				for (const h of own) if (mode === 'limited' && !allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
-			}
+			masked.push({ value: c.name, source: 'you', note: `Agent sees a placeholder. Real value sent only to ${own.length ? own.join(', ') : 'allowed domains'}${from}` });
+			for (const h of own) if (mode === 'limited' && !allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
 			continue;
 		}
-		childEnv[c.name] = value;
+		if (lookUp) fetched.push(c.name);
+		else childEnv[c.name] = value;
 		if (c.mode === 'masked') {
 			const hosts = c.injectHosts.filter(Boolean);
 			masked.push({
 				value: c.name,
 				source: 'you',
-				note: `Agent sees a placeholder. Real value sent only to ${hosts.length ? hosts.join(', ') : 'allowed domains'}`
+				note: `Agent sees a placeholder. Real value sent only to ${hosts.length ? hosts.join(', ') : 'allowed domains'}${from}`
 			});
 			maskedSpec.push({ name: c.name, hosts });
 			for (const h of hosts) {
 				if (mode === 'limited' && !allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
 			}
 		} else {
-			direct.push({ value: c.name, source: 'you', note: 'Agent can read the real value' });
+			direct.push({ value: c.name, source: 'you', note: `Agent can read the real value${from}` });
 		}
 	}
 	for (const name of harness.credentialEnv) {
@@ -333,11 +342,35 @@ export function compilePolicy(
 		warnings.push(showsLess(sandbox.label));
 
 	const certDir = certDirFor(env.id);
+	const generated = generatedDir(env.id);
+	const writable = readWrite.map((e) => resolve(e.value));
+	let lookUps: ReturnType<typeof lookUpScripts> | null = null;
+	const found = [...managed.filter((k) => k.found).map((k) => k.name), ...fetched];
+	if (source && sourcePlugin && found.length) {
+		const failed = sourcePlugin.checks(platform).filter((c) => !c.ok);
+		if (failed.length)
+			blocks.push(`${sourcePlugin.label} cannot run on this machine:\n${failed.map((c) => `${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ''}`).join('\n')}`);
+		try {
+			const how = source.compile({
+				options: Object.fromEntries((source.options ?? []).map((o) => [o.id, env.credentialSourceOptions?.[o.id] || o.default])),
+				writable,
+				resolve,
+				stat: statKind
+			});
+			blocks.push(...(how.blocks ?? []));
+			warnings.push(...(how.warnings ?? []));
+			denyRead = uniq([...denyRead, ...(how.denyRead ?? [])]);
+			lookUps = lookUpScripts({ dir: generated, label: sourcePlugin.label, print: how.print, names: found, fetched });
+		} catch (e) {
+			blocks.push(`The ${sourcePlugin.label} adapter failed: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
 	let keys: CredentialPlan | null = null;
+	const upstreamProxy = proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy);
 	// Behind some sandboxes the manager also decides which sites can be reached. That is worth having without any key.
 	const managerFilters = !!manager?.filters && sandbox.keyProxy === 'only-way-out';
 	const filterOnly = managerFilters && sandbox.capabilities.domains.support === 'no' && mode === 'limited' && allowed.length > 0;
-	if (manager && (managed.length || filterOnly)) {
+	if (manager?.compile && (managed.length || filterOnly)) {
 		if (!sandbox.keyProxy)
 			blocks.push(
 				sandbox.capabilities.masking.support !== 'no'
@@ -356,12 +389,14 @@ export function compilePolicy(
 				blocks.push(`${manager.label} cannot run on this machine:\n${failed.map((c) => `${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ''}`).join('\n')}`);
 			try {
 				keys = manager.compile({
-					dir: generatedDir(env.id),
+					dir: generated,
 					certDir,
-					keys: managed.map((k) => ({ ...k, ...(secretFiles.some((f) => f.name === KEY_FILE + k.name) ? { file: path.join(generatedDir(env.id), KEY_FILE + k.name) } : {}) })),
+					keys: managed.map(({ name, hosts, found }) => ({ name, hosts, ...(found ? { lookUp: lookUps?.script ?? 'false' } : { file: path.join(generated, KEY_FILE + name) }) })),
+					direct: direct.map((e) => e.value),
 					options: managerOptions,
 					...(managerFilters ? { network: { allowed: mode === 'limited' ? allowed.map((e) => e.value) : [], denied: denied.map((e) => e.value) } } : {}),
-					writable: readWrite.map((e) => resolve(e.value)),
+					behindProxy: !!upstreamProxy.hostPort,
+					writable,
 					resolve,
 					stat: statKind,
 					which
@@ -381,8 +416,8 @@ export function compilePolicy(
 		workspace,
 		home: os.homedir(),
 		tmpDir: tmpDir ?? os.tmpdir(),
-		dir: generatedDir(env.id),
-		envFile: path.join(generatedDir(env.id), ENV_FILE),
+		dir: generated,
+		envFile: path.join(generated, ENV_FILE),
 		files: { reads: listed ? 'listed' : 'default', readWrite, denyRead, allowRead, denyWrite },
 		network: { mode, allowed: allowed.map((e) => e.value), denied: denied.map((e) => e.value), localPorts: localBinding },
 		credentials: { direct: direct.map((e) => e.value), masked: maskedSpec },
@@ -392,7 +427,7 @@ export function compilePolicy(
 		options: Object.fromEntries((sandbox.options ?? []).map((o) => [o.id, env.sandboxOptions?.[o.id] || o.default])),
 		...(file ? { policyFile: fileConfig } : {}),
 		...(keys ? { keyProxy: { certDir, names: managed.map((k) => k.name) } } : {}),
-		upstreamProxy: proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
+		upstreamProxy,
 		resolve,
 		locate: (p) => path.join(canonicalPath(path.dirname(absolute(p))), path.basename(absolute(p))),
 		stat: statKind,
@@ -405,16 +440,22 @@ export function compilePolicy(
 		// A plugin's mistake must not take a page down, and must never let the environment start.
 		plan = { settings: null, files: [], unenforceable: [], blocks: [`The ${sandbox.label} adapter failed: ${e instanceof Error ? e.message : String(e)}`], filesNote: '', launch: { run: 'false' } };
 	}
-	if (keys) {
-		// The manager starts the sandbox. The inner shell is there because the sandbox's command may use variables the manager sets.
-		const { wrap } = keys;
+	if (fetched.length) {
+		// Only the last command gets looked-up values. A step before it that needs one would find nothing.
+		const early = fetched.filter((n) => plan.launch.setup?.some((s) => s.command.includes(spec.envFile) || new RegExp(`\\b${n}\\b`).test(s.command)));
+		if (early.length) blocks.push(`${sandbox.label} needs ${early.join(', ')} before the agent starts, so it cannot be looked up. Save the value in Serebro, or pick another sandbox.`);
+	}
+	const wrap = [lookUps?.wrap, keys?.wrap].filter(Boolean).join(' ');
+	if (lookUps) plan = { ...plan, files: [...plan.files, ...lookUps.files] };
+	if (wrap) {
+		// These start the sandbox. The inner shell is there because the sandbox's command may use variables they set.
 		const behind = (command: string) => `${wrap} /bin/sh -c ${shellQuote(`${command} "$@"`)} sh`;
 		plan = {
 			...plan,
-			files: [...plan.files, ...keys.files],
+			files: [...plan.files, ...(keys?.files ?? [])],
 			...(plan.exec ? { exec: behind(plan.exec) } : {}),
 			launch: { ...plan.launch, run: behind(plan.launch.run) },
-			createDirs: [...(plan.createDirs ?? []), certDir]
+			...(keys ? { createDirs: [...(plan.createDirs ?? []), certDir] } : {})
 		};
 	}
 	if (plan.blocks) blocks.push(...plan.blocks);
@@ -460,7 +501,7 @@ export function compilePolicy(
 		},
 		credentials: { direct, masked, missing, ...(manager && keys ? { manager: { id: manager.id, label: manager.label, note: keys.note } } : {}) },
 		policy: file ? { source: file.source, path: file.path, otherKeys: Object.keys(otherFileKeys) } : { source: 'form', otherKeys: [] },
-		hash: hashText(backend.id + JSON.stringify([plan.settings, plan.exec, plan.launch, ...(keys ? [keys.files] : [])]) + (blocked ?? '')),
+		hash: hashText(backend.id + JSON.stringify([plan.settings, plan.exec, plan.launch, ...(keys ? [keys.files] : []), ...(lookUps ? [lookUps.files] : [])]) + (blocked ?? '')),
 		blocked,
 		rawSettings: plan.settings,
 		warnings

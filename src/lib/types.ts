@@ -14,8 +14,11 @@ export type CredentialMode =
 	 */
 	| 'masked';
 
-/** Who masks keys: `sandbox` (the sandbox itself), or the id of a credential manager. */
+/** Who masks keys: `sandbox` (the sandbox itself), or the id of a credential manager that can. */
 export type CredentialManagerId = string;
+
+/** Where keys without a saved value come from: `none`, or the id of a credential manager that can look them up. */
+export type KeySourceId = string;
 
 export interface CredentialView {
 	/** Environment variable name, e.g. ANTHROPIC_API_KEY. */
@@ -141,6 +144,9 @@ export interface EnvironmentView {
 	credentialManager: CredentialManagerId;
 	/** Settings only this credential manager understands, by option id. */
 	credentialManagerOptions: Record<string, string>;
+	credentialSource: KeySourceId;
+	/** Settings only this source understands, by option id. */
+	credentialSourceOptions: Record<string, string>;
 	credentials: CredentialView[];
 	createdAt: string;
 	updatedAt: string;
@@ -161,6 +167,9 @@ export interface EnvironmentInput {
 	credentialManager: CredentialManagerId;
 	/** Settings only this credential manager understands, by option id. */
 	credentialManagerOptions: Record<string, string>;
+	credentialSource: KeySourceId;
+	/** Settings only this source understands, by option id. */
+	credentialSourceOptions: Record<string, string>;
 	credentials: CredentialInput[];
 }
 
@@ -368,7 +377,12 @@ export interface CredentialManagerInfo {
 	vendor: string;
 	homepage: string;
 	summary: string;
+	/** True when it can mask keys, false when it only looks them up. */
+	masks: boolean;
+	/** Settings for masking. */
 	options: SandboxOption[];
+	/** Set when it can look keys up. */
+	source?: { summary: string; options: SandboxOption[] };
 	quirks: string[];
 	verified: 'run' | 'config' | 'docs';
 	available: boolean;

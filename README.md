@@ -8,7 +8,7 @@ Serebro is not a sandbox and not an agent. It sets up the ones you already have:
 
 - **Sandboxes:** sandbox-runtime (srt), nono, Fence, Agent Safehouse, Docker, Podman, Apple container, yolobox, Docker Sandboxes (sbx), microsandbox, smolvm, brig, OpenShell, asb, Vercel Sandbox
 - **Agents:** Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Pi, Crush, Droid, goose, Amp, Aider
-- **Credential managers:** Varlock, together with srt, nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm
+- **Credential managers:** Varlock and fnox mask keys, together with srt, nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm. Varlock, fnox and SecretSpec look keys up in a vault
 - **Yours:** add any of these with a [plugin](#plugins)
 
 ## Quick start
@@ -36,16 +36,16 @@ You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **A
 | | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Uses your logins | Tested |
 |---|---|---|---|---|---|---|---|---|
 | sandbox-runtime (srt) | On this machine | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Run |
-| nono | On this machine | macOS | – | ✔ | ✔ | with Varlock | ✔ | Run |
-| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ | ✔ | ✔ | with Varlock | ✔ | Run |
-| Agent Safehouse | On this machine (macOS) | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Docs |
-| Docker | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Run |
-| Podman | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | ✔ | Run, as root |
-| yolobox | Container | ✔ | ✔ | ✔ | with Varlock | with Varlock | – | Run |
+| nono | On this machine | macOS | – | ✔ | ✔ | with a manager | ✔ | Run |
+| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ | ✔ | ✔ | with a manager | ✔ | Run |
+| Agent Safehouse | On this machine (macOS) | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Docs |
+| Docker | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run |
+| Podman | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run, as root |
+| yolobox | Container | ✔ | ✔ | ✔ | with a manager | with a manager | – | Run |
 | Apple container | MicroVM | ✔ | ✔ | – | – | – | ✔ | Docs |
 | Docker Sandboxes (sbx) | MicroVM | – | ✔ | ✔ | with a machine-wide deny-all | ✔ | – | Docs |
 | microsandbox | MicroVM | – | – | ✔ | ✔ | ✔ | – | Config |
-| smolvm | MicroVM | – | – | ✔ | ✔ | with Varlock | – | Docs |
+| smolvm | MicroVM | – | – | ✔ | ✔ | with a manager | – | Docs |
 | brig | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | OpenShell | MicroVM | – | – | ✔ | ✔ | – | – | Docs |
 | asb | Container | – | – | ✔ | – | – | ✔ | Docs |
@@ -61,7 +61,10 @@ All of them can limit where the agent writes. "Hide" and "protect" are about a p
 
 **Switch:** the environment page moves an environment to another sandbox or agent and lists what will be different first: rules the new one cannot enforce, defaults that are not the same (srt lets the agent read files you did not list, the others hide them), and keys the old agent leaves behind. Each decision has a button, and the rules can be copied in the new sandbox's own format. [More](docs/how-to/switch-agent-or-sandbox.md)
 
-**Keys are a layer of their own.** The sandbox can mask them, or [Varlock](https://varlock.dev/sandboxes/overview/) can. It can also fetch them from a vault. With srt and nono, the sandbox filters websites and Varlock fills in keys. With Fence, Agent Safehouse, Docker, Podman, yolobox and smolvm, Varlock does both, and is made the agent's only connection. That also gives plain containers a list of allowed websites. [More](docs/how-to/manage-credentials.md#let-varlock-handle-the-keys)
+**Keys are a layer of their own**, with two separate choices:
+
+- **Who masks them:** the sandbox, [Varlock](https://varlock.dev/sandboxes/overview/) or [fnox](https://fnox.jdx.dev/guide/proxy). With srt and nono, the sandbox filters websites and the manager fills in keys. With Fence, Agent Safehouse, Docker, Podman, yolobox and smolvm, the manager does both, and is made the agent's only connection. That also gives plain containers a list of allowed websites. [More](docs/how-to/manage-credentials.md#let-a-credential-manager-mask-the-keys)
+- **Where they come from:** saved in Serebro, or looked up at every start with [SecretSpec](https://secretspec.dev), fnox or Varlock. [More](docs/how-to/manage-credentials.md#look-keys-up-instead-of-saving-them)
 
 The list started from [awesome-sandbox](https://github.com/restyler/awesome-sandbox). The Sandboxes page names the ones there that have no adapter, and why.
 
@@ -100,7 +103,7 @@ nono is found on `PATH`, or set `SEREBRO_NONO_BIN` to its location. It differs f
 | **Reading files** | Everything except the hidden paths, or the same as nono with **Files you do not list** set to **Hide them** | Only system folders, the workspace, and the paths you grant. Your home folder is hidden by default. |
 | **Hiding a path inside a folder the agent may use** (for example `.env` in the workspace) | Yes | macOS only. On Linux the environment is blocked. |
 | **Making a path read-only inside a writable folder** | Yes | No. The environment is blocked. |
-| **Masked credentials** | Yes (experimental) | Only with Varlock in front. Otherwise the environment is blocked. |
+| **Masked credentials** | Yes (experimental) | Only with Varlock or fnox in front. Otherwise the environment is blocked. |
 | **Policy files** | Yes | No. **Policy file** must be Off. |
 | **Local ports** | Yes | Linux only, and only where user namespaces are available: the agent gets a loopback of its own (IPv4) and cannot reach services on this machine's localhost. On macOS the environment is blocked. |
 | **Unix sockets on this machine** (Docker, ssh-agent, the session bus) | Blocked | Blocked on Linux for sockets with a file path. Abstract sockets are only blocked on Linux 6.12 or newer. |
@@ -183,7 +186,7 @@ Everything is stored in `./.serebro` (change it with `SEREBRO_DATA_DIR`):
 - `environments.json`: environment configs, with no secrets
 - `secrets.json`: credential values (file mode 0600). They are never sent to the browser, and the sandbox cannot read this folder.
 - `sessions.json`, `messages/`: chats
-- `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600). Keys that Varlock masks are in `key-…` files instead
+- `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600). Keys that Varlock or fnox masks are in `key-…` files instead
 - `backups/`: earlier versions of agent settings files Serebro changed. They may hold keys (file mode 0600)
 - `plugins/`: your plugins
 

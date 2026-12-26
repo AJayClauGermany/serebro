@@ -41,7 +41,7 @@ function candidates(env: StoredEnvironment, sandboxId: string): DifferenceChoice
 	if (masked.length) {
 		if (env.credentialManager !== 'sandbox' && sandbox.capabilities.masking.support !== 'no') add('Let the sandbox mask it', 'same', { credentialManager: 'sandbox' });
 		if (sandbox.keyProxy)
-			for (const { plugin } of allCredentialManagers()) if (plugin.id !== env.credentialManager) add(`Let ${plugin.label} mask it`, 'same', { credentialManager: plugin.id });
+			for (const { plugin } of allCredentialManagers()) if (plugin.compile && plugin.id !== env.credentialManager) add(`Let ${plugin.label} mask it`, 'same', { credentialManager: plugin.id });
 		for (const name of masked) add(`Give the agent the real ${name}`, 'looser', { keyModes: { [name]: 'direct' } });
 		if (masked.length > 1) add('Give the agent the real keys', 'looser', { keyModes: Object.fromEntries(masked.map((m) => [m, 'direct' as const])) });
 		for (const name of masked) add(`Remove ${name}`, 'stricter', { dropKeys: [name] });
@@ -54,7 +54,7 @@ function candidates(env: StoredEnvironment, sandboxId: string): DifferenceChoice
 	// It does the limiting for a sandbox that only knows on and off.
 	if (n.mode === 'limited' && sandbox.keyProxy === 'only-way-out' && sandbox.capabilities.domains.support === 'no')
 		for (const { plugin } of allCredentialManagers())
-			if (plugin.filters && plugin.id !== env.credentialManager) add(`Let ${plugin.label} limit the websites`, 'same', { credentialManager: plugin.id });
+			if (plugin.compile && plugin.filters && plugin.id !== env.credentialManager) add(`Let ${plugin.label} limit the websites`, 'same', { credentialManager: plugin.id });
 	if (n.mode === 'limited') add('Open the whole network', 'looser', { network: { mode: 'open', ...(n.deniedDomains.length ? { deniedDomains: [] } : {}) } });
 	if (n.mode === 'open') add(n.allowedDomains.length ? 'Only the websites you listed' : "Only the agent's model", 'stricter', { network: { mode: 'limited', harnessDefaults: true } });
 	if (n.deniedDomains.length) add(`Stop blocking ${quoteList(n.deniedDomains)}`, 'looser', { network: { deniedDomains: [] } });

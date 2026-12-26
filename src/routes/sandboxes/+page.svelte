@@ -97,7 +97,7 @@
 
 	<div class="section">
 		<h2>Credential managers</h2>
-		<p class="muted lead">These keep keys away from the agent and work together with a sandbox. The sandbox decides what the agent can touch, the manager decides where a key may go.</p>
+		<p class="muted lead">These work together with a sandbox. Some mask keys: the agent sees a placeholder, and the real key goes only to the hosts you list. Some look keys up, so you do not save them in Serebro. You can use one for each.</p>
 	</div>
 	<div class="cards">
 		{#each data.credentialManagers as m (m.id)}
@@ -108,7 +108,8 @@
 					<div class="notice small">{#each m.checks.filter((c) => !c.ok) as c}<div><strong>{c.name}</strong>: {c.detail}.{#if c.fix}{' '}Fix: <code>{c.fix}</code>{/if}</div>{/each}</div>
 				{/if}
 				<ul class="small">
-					<li><strong>Works with:</strong> {data.sandboxes.filter((b) => b.pairs).map((b) => b.label).join(', ')}</li>
+					<li><strong>Masks keys:</strong> {m.masks ? `yes, with ${data.sandboxes.filter((b) => b.pairs).map((b) => b.label).join(', ')}` : 'no'}</li>
+					<li><strong>Looks keys up:</strong> {m.source ? 'yes, with every sandbox except Vercel Sandbox and asb' : 'no'}</li>
 					{#each m.quirks as q}<li>{q}</li>{/each}
 				</ul>
 				<div class="small muted foot">

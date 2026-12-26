@@ -19,6 +19,8 @@ const input: EnvironmentInput = {
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentialManager: 'sandbox',
 	credentialManagerOptions: {},
+	credentialSource: 'none',
+	credentialSourceOptions: {},
 	credentials: [{ name: 'ANTHROPIC_API_KEY', mode: 'direct', injectHosts: [], value: 'sk-secret-value' }]
 };
 

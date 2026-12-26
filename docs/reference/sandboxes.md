@@ -9,16 +9,16 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 | | Kind | Hide files | Protect files | Network off | Limit websites | Mask keys | Local ports | Uses your logins |
 |---|---|---|---|---|---|---|---|---|
 | **sandbox-runtime (srt)** | On this machine | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| **nono** | On this machine | macOS only | No | Yes | Yes | With Varlock | Linux only | Yes |
-| **Fence** | On this machine | Yes. On Linux, only directly inside the folder | Yes | Yes | Yes | With Varlock | Yes | Yes |
-| **Agent Safehouse** | On this machine | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
-| **Docker** | Container | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
-| **Podman** | Container | Yes | Yes | Yes | With Varlock | With Varlock | Yes | Yes |
-| **yolobox** | Container | Yes | Yes | Yes | With Varlock | With Varlock | No | No |
+| **nono** | On this machine | macOS only | No | Yes | Yes | With a manager | Linux only | Yes |
+| **Fence** | On this machine | Yes. On Linux, only directly inside the folder | Yes | Yes | Yes | With a manager | Yes | Yes |
+| **Agent Safehouse** | On this machine | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
+| **Docker** | Container | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
+| **Podman** | Container | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
+| **yolobox** | Container | Yes | Yes | Yes | With a manager | With a manager | No | No |
 | **Apple container** | MicroVM | Yes | Yes | No | No | No | Yes | Yes |
 | **Docker Sandboxes (sbx)** | MicroVM | No | Yes | Yes | [Needs setup](#docker-sandboxes) | Yes | Yes | No |
 | **microsandbox** | MicroVM | No | No | Yes | Yes | Yes | Yes | No |
-| **smolvm** | MicroVM | No | No | Yes | Yes | With Varlock | Yes | No |
+| **smolvm** | MicroVM | No | No | Yes | Yes | With a manager | Yes | No |
 | **brig** | MicroVM | No | No | Yes | Yes | No | Yes | No |
 | **OpenShell** | MicroVM | No | No | Yes | Yes | No | Yes | No |
 | **asb** | Container | No | No | Yes | No | No | No | Yes |
@@ -27,7 +27,7 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 - **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
 - **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
 
-- **With Varlock**: the sandbox cannot do it alone, but can when paired with that [credential manager](#credential-managers).
+- **With a manager**: the sandbox cannot do it alone, but can when paired with [Varlock or fnox](#credential-managers).
 
 ## What they do where no rule says anything
 
@@ -50,31 +50,44 @@ These are the differences Serebro points out when you [switch](../how-to/switch-
 
 ## Credential managers
 
-A credential manager keeps the real keys away from the agent. **[Varlock](https://varlock.dev/sandboxes/overview/)** is the one built in. It needs the `varlock` program. How it works together depends on the sandbox:
+Three are built in. Masking keeps the real key away from the agent. Looking up means the key is not saved in Serebro. You can use a different one for each.
 
-| Sandbox | Who limits websites | Tested together |
+| | Varlock | fnox | SecretSpec |
+|---|---|---|---|
+| **Masks keys** | Yes | Yes | No |
+| **Looks keys up** | Yes | Yes | Yes |
+| **Fills a key in** | Where the placeholder is | In the usual headers and those you name | – |
+| **Blocks a website that `*.example.com` allows** | Yes | No. The environment will not start | – |
+| **`*.example.com` also allows `a.b.example.com`** | Yes | No | – |
+| **Connects through your network's proxy** | Yes | No | – |
+| **Refuses private addresses, for an allowed website too** | No | Yes, unless you list them | – |
+| **Program** | `varlock` | `fnox` | `secretspec` |
+
+Looking up works with every sandbox except Vercel Sandbox, which needs the keys before the agent starts, and asb, which cannot be given keys. How masking works depends on the sandbox:
+
+| Sandbox | Who limits websites | Run with Varlock and fnox |
 |---|---|---|
-| **sandbox-runtime, nono** | The sandbox | Run, on Linux |
-| **Fence, Docker, Podman, yolobox** | Varlock, as the agent's only connection | Run, on Linux. Podman as root |
-| **smolvm** | Varlock, as the agent's only connection | The connection was run, with a container in place of the virtual machine |
-| **Agent Safehouse** | Varlock, as the agent's only connection | Not run |
+| **sandbox-runtime, nono** | The sandbox | Yes, on Linux |
+| **Fence, Docker, Podman, yolobox** | The manager, as the agent's only connection | Yes, on Linux. Podman as root |
+| **smolvm** | The manager, as the agent's only connection | Only the connection, with a container in place of the virtual machine |
+| **Agent Safehouse** | The manager, as the agent's only connection | No |
 
-Where Varlock limits the websites:
+Where the manager limits the websites:
 
 - The network must be **Only these websites** or **Off**. **Any website** is refused.
 - Published ports are not opened, because the sandbox has no network of its own.
 - Docker, Podman and yolobox get two small helper containers (`alpine/socat`) for each run. They are removed when it ends.
 - Docker with gVisor or Kata as its runtime cannot be paired.
 
-These cannot be paired with it:
+These cannot be paired with one:
 
 | Sandbox | Why |
 |---|---|
 | **microsandbox, Docker Sandboxes** | They mask keys themselves |
-| **Apple container, asb, brig, OpenShell** | Serebro has no way to make Varlock the only connection |
-| **Vercel Sandbox** | It runs elsewhere and cannot reach Varlock on your machine |
+| **Apple container, asb, brig, OpenShell** | Serebro has no way to make it the only connection |
+| **Vercel Sandbox** | It runs elsewhere and cannot reach a program on your machine |
 
- See [Who handles the keys](../explanation/safety-model.md#who-handles-the-keys).
+See [Who handles the keys](../explanation/safety-model.md#who-handles-the-keys).
 
 ## How far each was tested
 
@@ -147,7 +160,7 @@ On Windows, run Serebro in WSL2.
 ### smolvm
 
 - It shares folders only, not single files.
-- Without Varlock it has no list of blocked websites.
+- Without a credential manager it has no list of blocked websites.
 
 ### Docker, Podman and Apple container
 

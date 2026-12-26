@@ -25,6 +25,10 @@ const ServerConfigSchema = Config.all({
 	fenceBin: Config.String('SEREBRO_FENCE_BIN').pipe(Config.option),
 	// Path to the varlock program, when it is not on PATH.
 	varlockBin: Config.String('SEREBRO_VARLOCK_BIN').pipe(Config.option),
+	// Path to the fnox program, when it is not on PATH.
+	fnoxBin: Config.String('SEREBRO_FNOX_BIN').pipe(Config.option),
+	// Path to the secretspec program, when it is not on PATH.
+	secretspecBin: Config.String('SEREBRO_SECRETSPEC_BIN').pipe(Config.option),
 	// Limits for one agent turn, e.g. "45 minutes". "Infinity" turns a limit off.
 	turnTimeout: Config.Duration('SEREBRO_TURN_TIMEOUT').pipe(Config.withDefault(Duration.minutes(60))),
 	idleTimeout: Config.Duration('SEREBRO_IDLE_TIMEOUT').pipe(Config.withDefault(Duration.minutes(15))),

@@ -68,10 +68,12 @@ function checkHarness(p: unknown): HarnessPlugin {
 }
 
 function checkCredentialManager(p: unknown): CredentialManagerPlugin {
-	need(p, 'credential manager', { id: 'string', label: 'string', checks: 'function', compile: 'function' });
+	need(p, 'credential manager', { id: 'string', label: 'string', checks: 'function' });
 	const m = p as CredentialManagerPlugin;
-	// Means "the sandbox does it" in a stored environment.
-	if (m.id === 'sandbox') throw new Error('credential manager: the id "sandbox" is taken');
+	if (m.compile !== undefined || !m.source) need(p, 'credential manager', { compile: 'function' });
+	if (m.source) need(m.source, "credential manager's source", { compile: 'function' });
+	// Mean "the sandbox does it" and "nobody looks them up" in a stored environment.
+	if (m.id === 'sandbox' || m.id === 'none') throw new Error(`credential manager: the id "${m.id}" is taken`);
 	return { ...m, vendor: m.vendor ?? '', homepage: m.homepage ?? '', summary: m.summary ?? '' };
 }
 

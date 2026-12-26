@@ -46,7 +46,7 @@ If you change an existing environment, the [list of differences](switch-agent-or
 
 1. **Never writable.** Remove entries that sit inside the workspace or another writable folder, such as `.env`. nono cannot protect a file inside a folder the agent may write. (If you never changed this list, Serebro empties it for you when you select nono.)
 2. **Hidden (cannot read).** On Linux, remove entries that sit inside the workspace or another folder the agent may use.
-3. **Credentials.** nono cannot mask keys. Switch any **Masked** credential to **Direct**, or let [Varlock](manage-credentials.md#let-varlock-handle-the-keys) mask them.
+3. **Credentials.** nono cannot mask keys. Switch any **Masked** credential to **Direct**, or let [Varlock or fnox](manage-credentials.md#let-a-credential-manager-mask-the-keys) mask them.
 4. **Allow local ports.** On macOS, untick it.
 5. **Network access.** nono needs a list of websites, or no network. **Any website** does not work with it.
 

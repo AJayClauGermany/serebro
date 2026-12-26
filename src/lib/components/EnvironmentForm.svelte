@@ -97,7 +97,10 @@
 	let addAgentNeeds = $state(init?.policyFile.addAgentNeeds ?? true);
 	let credentialManager = $state(init?.credentialManager ?? 'sandbox');
 	let credentialManagerOptions = $state<Record<string, string>>({ ...init?.credentialManagerOptions });
-	const manager = $derived(credentialManagers.find((m) => m.id === credentialManager));
+	const manager = $derived(credentialManagers.find((m) => m.masks && m.id === credentialManager));
+	let credentialSource = $state(init?.credentialSource ?? 'none');
+	let credentialSourceOptions = $state<Record<string, string>>({ ...init?.credentialSourceOptions });
+	const source = $derived(credentialManagers.find((m) => m.source && m.id === credentialSource));
 	let credentials = $state<CredRow[]>(
 		init?.credentials.map((c) => ({ ...c, value: '' })) ??
 			[{ name: 'ANTHROPIC_API_KEY', mode: 'direct', injectHosts: [], value: '', hasValue: false, hint: '' }]
@@ -192,6 +195,8 @@
 			policyFile: { mode: backend.policyFiles ? policyMode : ('off' as const), path: policyPath, addAgentNeeds },
 			credentialManager,
 			credentialManagerOptions,
+			credentialSource,
+			credentialSourceOptions,
 			credentials: credentials.map((c) => ({
 				name: c.name,
 				mode: c.mode,
@@ -273,7 +278,7 @@
 			? 'None'
 			: credentials
 					.filter((c) => c.name)
-					.map((c) => `${c.name}${c.mode === 'masked' ? ' (masked)' : ''}${c.value || c.hasValue ? '' : ' — not set'}`)
+					.map((c) => `${c.name}${c.mode === 'masked' ? ' (masked)' : ''}${c.value || c.hasValue ? '' : source ? ` (from ${source.label})` : ' — not set'}`)
 					.join(' · ')
 	);
 </script>
@@ -483,7 +488,7 @@
 					<input type="radio" name="manager" bind:group={credentialManager} value="sandbox" />
 					<span><strong>The sandbox</strong>: {backend.capabilities.masking.support === 'no' ? `${backend.label} cannot mask keys by itself` : `${backend.label} does it`}</span>
 				</label>
-				{#each credentialManagers as m (m.id)}
+				{#each credentialManagers.filter((m) => m.masks) as m (m.id)}
 					<label class="check">
 						<input type="radio" name="manager" bind:group={credentialManager} value={m.id} />
 						<span>
@@ -503,6 +508,29 @@
 					<div class="notice small">Serebro does not know "{credentialManager}". Put back its plugin, or pick another.</div>
 				{/if}
 			</div>
+			<div class="field-block">
+				<h3>Keys you leave without a value</h3>
+				<label class="check">
+					<input type="radio" name="source" bind:group={credentialSource} value="none" />
+					<span><strong>Leave them out</strong>: the agent does not get them</span>
+				</label>
+				{#each credentialManagers.filter((m) => m.source) as m (m.id)}
+					<label class="check">
+						<input type="radio" name="source" bind:group={credentialSource} value={m.id} />
+						<span>
+							<strong>{m.label}</strong>: {m.source!.summary}
+							{#if !m.available}<span class="tag bad">not installed</span>{/if}
+						</span>
+					</label>
+				{/each}
+				{#if source}
+					{#each source.checks.filter((c) => !c.ok) as c}<div class="notice small"><strong>{c.name}</strong>: {c.detail}.{#if c.fix}{' '}Fix: <code>{c.fix}</code>{/if}</div>{/each}
+					<div class="small muted">It looks each key up by its variable name when the agent starts. Serebro does not save the value. It also cannot hide it in a chat if the agent prints it, so mask it.</div>
+					<OptionFields fields={source.source!.options} bind:values={credentialSourceOptions} />
+				{:else if credentialSource !== 'none'}
+					<div class="notice small">Serebro cannot look keys up with "{credentialSource}". Put back its plugin, or pick another.</div>
+				{/if}
+			</div>
 			{#each credentials as c, i (i)}
 				<div class="cred">
 					<div class="cred-row">
@@ -510,7 +538,7 @@
 						<input
 							type="password"
 							bind:value={c.value}
-							placeholder={c.hasValue ? `saved ${c.hint} — leave blank to keep` : 'value'}
+							placeholder={c.hasValue ? `saved ${c.hint} — leave blank to keep` : source ? `empty: looked up with ${source.label}` : 'value'}
 							aria-label="Value for {c.name}"
 							autocomplete="off"
 						/>

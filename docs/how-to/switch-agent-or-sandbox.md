@@ -27,7 +27,7 @@ The edit form shows the same list beside the form while you change the agent or 
 
 **Files you did not list.** This is the big one. sandbox-runtime and Fence let the agent read your whole machine except what you hide. Every other sandbox hides everything except system folders and what you list. When you move to one of those two, choose **Keep them hidden** or **Let the agent read them**. Your answer is saved as a [rule](control-file-access.md#choose-what-happens-to-files-you-do-not-list), so later switches keep it.
 
-**Limits on websites.** Docker, Podman, yolobox, Agent Safehouse, Apple container and asb only know "every website" and "none". For the first four, **Let Varlock limit the websites** keeps your list, if Varlock is installed.
+**Limits on websites.** Docker, Podman, yolobox, Agent Safehouse, Apple container and asb only know "every website" and "none". For the first four, **Let Varlock limit the websites** keeps your list, if Varlock is installed. fnox can do the same.
 
 **Your logins.** Some sandboxes share the agent's config folder, others give it an empty home folder. In an empty one it needs a key.
 

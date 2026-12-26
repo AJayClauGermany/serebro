@@ -80,9 +80,11 @@ export const StoredEnvironment = Schema.Struct({
 	network: NetworkConfig,
 	// Environments saved before policy files existed have no `policyFile`.
 	policyFile: withDefault(PolicyFileConfig, { ...DEFAULT_POLICY_FILE }),
-	// Environments saved before credential managers existed have neither of these.
+	// Environments saved before credential managers existed have none of these.
 	credentialManager: withDefault(Id, 'sandbox'),
 	credentialManagerOptions: withDefault(Options, {}),
+	credentialSource: withDefault(Id, 'none'),
+	credentialSourceOptions: withDefault(Options, {}),
 	credentials: Schema.mutable(Schema.Array(StoredCredential)),
 	createdAt: Schema.String,
 	updatedAt: Schema.String
@@ -149,10 +151,15 @@ const EnvironmentInputSchema = Schema.Struct({
 		{}
 	),
 	credentialManager: withDefault(
-		Text.check(Schema.makeFilter((id: string) => id === 'sandbox' || !!findCredentialManager(id) || 'Pick who handles the keys')),
+		Text.check(Schema.makeFilter((id: string) => id === 'sandbox' || !!findCredentialManager(id)?.compile || 'Pick who masks the keys')),
 		'sandbox'
 	),
 	credentialManagerOptions: withDefault(Options, {}),
+	credentialSource: withDefault(
+		Text.check(Schema.makeFilter((id: string) => id === 'none' || !!findCredentialManager(id)?.source || 'Pick where keys without a value come from')),
+		'none'
+	),
+	credentialSourceOptions: withDefault(Options, {}),
 	credentials: withDefault(
 		Schema.Array(
 		Schema.Struct({
@@ -224,6 +231,8 @@ export const decodeEnvironmentInput = (body: unknown): Effect.Effect<Environment
 				policyFile: { ...b.policyFile },
 				credentialManager: b.credentialManager,
 				credentialManagerOptions: knownOptions(findCredentialManager(b.credentialManager), b.credentialManagerOptions),
+				credentialSource: b.credentialSource,
+				credentialSourceOptions: knownOptions(findCredentialManager(b.credentialSource)?.source, b.credentialSourceOptions),
 				credentials: b.credentials.map(
 					(c): CredentialInput => ({ name: c.name, mode: c.mode, injectHosts: clean(c.injectHosts), value: c.value })
 				)

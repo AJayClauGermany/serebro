@@ -8,9 +8,9 @@ Most people can leave **Sandbox** on **Automatic** and skip this page. It uses s
 |---|---|
 | The least setup, using your installed tools and logins | sandbox-runtime, nono |
 | To chat with the agent in the browser | sandbox-runtime, nono, Fence |
-| Only certain websites reachable | sandbox-runtime, nono, Fence, microsandbox, smolvm, brig, OpenShell, Vercel Sandbox, or Docker, Podman, yolobox and Agent Safehouse with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
+| Only certain websites reachable | sandbox-runtime, nono, Fence, microsandbox, smolvm, brig, OpenShell, Vercel Sandbox, or Docker, Podman, yolobox and Agent Safehouse with [Varlock or fnox](manage-credentials.md#let-a-credential-manager-mask-the-keys) |
 | Any website reachable, but little of your machine visible | Docker, Podman, yolobox |
-| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes, or nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
+| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes, or nono, Fence, Agent Safehouse, Docker, Podman, yolobox or smolvm with [Varlock or fnox](manage-credentials.md#let-a-credential-manager-mask-the-keys) |
 | To hide or protect single files in the project | sandbox-runtime, Fence, Agent Safehouse, Docker, Podman, yolobox, Apple container |
 | A separate virtual machine | microsandbox, smolvm, Docker Sandboxes, Apple container, or brig on macOS |
 | Nothing running on your machine | Vercel Sandbox (your project is uploaded) |

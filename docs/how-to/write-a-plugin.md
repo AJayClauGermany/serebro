@@ -44,6 +44,8 @@ To let it work with a credential manager, set `keyProxy` and follow `spec.keyPro
 
 **For a credential manager**, `compile` receives the keys, each with its hosts and the file its value is in, and returns the start of a command. Serebro puts that in front of the sandbox. It must give the sandbox placeholders and set `SEREBRO_KEY_PROXY`. It never receives a key's value.
 
+One that can look keys up has a `source`. Its `compile` returns the shell commands that print the value of the variable named in `$1`. Refuse a settings file in one of the `writable` folders. A credential manager has `compile`, `source`, or both.
+
 Every field is described in [`src/lib/server/plugins/api.ts`](../../src/lib/server/plugins/api.ts). The built-in [sandboxes](../../src/lib/server/sandboxes) and [agents](../../src/lib/server/harnesses/definitions.ts) use the same interface, so they are good examples too.
 
 ## Check your work

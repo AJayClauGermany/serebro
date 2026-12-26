@@ -59,7 +59,7 @@ describe('loadPlugins', () => {
 			name: 'x', workspace: dir, harness: 'codex', model: 'default', sandbox: 'my-box', sandboxOptions: {}, approval: 'auto' as const,
 			filesystem: { reads: 'listed' as const, readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 			network: { mode: 'open' as const, allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
-			policyFile: { mode: 'off' as const, path: '', addAgentNeeds: true }, credentialManager: 'sandbox', credentialManagerOptions: {}, credentials: [], id: 'e', createdAt: '', updatedAt: ''
+			policyFile: { mode: 'off' as const, path: '', addAgentNeeds: true }, credentialManager: 'sandbox', credentialManagerOptions: {}, credentialSource: 'none', credentialSourceOptions: {}, credentials: [], id: 'e', createdAt: '', updatedAt: ''
 		};
 		const { report } = compilePolicy(env, {}, { id: 'my-box', label: 'My box', reason: '', unavailable: null });
 		expect(report.blocked).toMatch(/not list|unlisted/i);
@@ -72,7 +72,7 @@ describe('loadPlugins', () => {
 			name: 'x', workspace: dir, harness: 'my-agent', model: 'default', sandbox: 'my-box', sandboxOptions: {}, approval: 'auto' as const,
 			filesystem: { reads: 'auto' as const, readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 			network: { mode: 'limited' as const, allowedDomains: ['a.com'], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
-			policyFile: { mode: 'off' as const, path: '', addAgentNeeds: true }, credentialManager: 'sandbox', credentialManagerOptions: {}, credentials: [], id: 'e', createdAt: '', updatedAt: ''
+			policyFile: { mode: 'off' as const, path: '', addAgentNeeds: true }, credentialManager: 'sandbox', credentialManagerOptions: {}, credentialSource: 'none', credentialSourceOptions: {}, credentials: [], id: 'e', createdAt: '', updatedAt: ''
 		};
 		const compile = (over = {}) => compilePolicy({ ...input, ...over }, {}, { id: 'my-box', label: 'My box', reason: '', unavailable: null });
 		expect(compile().report.blocked).toBeNull();

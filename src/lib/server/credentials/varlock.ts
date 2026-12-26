@@ -11,8 +11,9 @@ import { Option } from 'effect';
 import { serverConfig } from '../config.ts';
 import type { CredentialManagerPlugin, CredentialPlan, CredentialSpec } from '../plugins/api.ts';
 import { answersTo, tool, unsupported } from '../sandboxes/checks.ts';
-import { covers, isInside } from '../sandboxes/mounts.ts';
+import { covers } from '../sandboxes/mounts.ts';
 import { line, q, which } from '../shell.ts';
+import { allowedOnly, certFolder, HOST, ownFile, placeholderFor, TRUST } from './shared.ts';
 
 const SCHEMA_FILE = 'keys.env.schema';
 const SCRIPT = 'keys.sh';
@@ -21,29 +22,8 @@ const OWN_FOLDERS = ['~/.config/varlock', '~/.varlock'];
 
 const varlockBinary = () => (Option.isSome(serverConfig.varlockBin) ? serverConfig.varlockBin.value : which('varlock'));
 
-/** Some agents check what a key looks like before they use it. */
-const SHAPES: Array<[RegExp, string]> = [
-	[/ANTHROPIC/, 'sk-ant-api03-'],
-	[/OPENAI|CODEX/, 'sk-proj-'],
-	[/GEMINI|GOOGLE/, 'AIza'],
-	[/XAI|GROK/, 'xai-'],
-	[/^(GH|GITHUB)_/, 'ghp_']
-];
-
-/** Varlock recognises a key by its placeholder, so none may be part of another. The name and the fixed end see to that. */
-export function placeholderFor(name: string) {
-	const shape = SHAPES.find(([re]) => re.test(name))?.[1] ?? '';
-	return `${shape}serebro-placeholder-${name.toLowerCase().replace(/_/g, '-')}-0000`;
-}
-
 /** Paths and names end up inside exec(`...`), where Varlock and then a shell read them. */
 const oddPath = (p: string) => /[`$'"\\\n\r]/.test(p);
-const HOST = /^(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
-
-/** The hosts a key goes to that are also allowed websites. In Varlock, naming a host in a key's rule opens it. */
-const allowedOnly = (hosts: string[], allowed: string[]) => [
-	...new Set(hosts.flatMap((h) => allowed.flatMap((a) => (covers(a, h) ? [h] : covers(h, a) ? [a] : []))))
-];
 
 /** Header lines that make Varlock refuse everything that is not listed. */
 function filterRules({ allowed, denied }: NonNullable<CredentialSpec['network']>, blocks: string[], warnings: string[]) {
@@ -68,33 +48,20 @@ function compile(spec: CredentialSpec): CredentialPlan {
 	const blocks: string[] = [];
 	const warnings: string[] = [];
 	const bin = varlockBinary() ?? 'varlock';
-	const own = spec.options.schema?.trim() ? spec.resolve(spec.options.schema.trim()) : null;
-
-	if (own) {
-		const kind = spec.stat(own);
-		const folder = kind === 'dir' ? own : path.dirname(own);
-		if (kind === null) blocks.push(`Varlock cannot find your schema: ${spec.options.schema}`);
-		// Varlock runs the commands it finds there, outside the sandbox.
-		else if (spec.writable.some((w) => isInside(folder, w) || w === own))
-			blocks.push(
-				`Your Varlock schema (${spec.options.schema}) is in a folder the agent can write. Varlock runs the commands in it on this machine, so the agent could use it to get out of the sandbox. Keep a copy outside the project and point Serebro at that.`
-			);
-	}
-	for (const p of [spec.dir, bin, ...(own ? [own] : [])]) if (oddPath(p)) blocks.push(`Varlock cannot take this path, because of a quote, backquote, backslash or $ in it: ${p}`);
+	if (oddPath(spec.dir)) blocks.push(`Varlock cannot take this path, because of a quote, backquote, backslash or $ in it: ${spec.dir}`);
 
 	const items = spec.keys.map((k) => {
 		const bad = k.hosts.filter((h) => !HOST.test(h));
 		if (bad.length) blocks.push(`${k.name} cannot be sent to ${bad.join(', ')} with Varlock. Use host names like api.example.com or *.example.com.`);
 		const hosts = spec.network ? allowedOnly(k.hosts, spec.network.allowed) : k.hosts;
 		// With the network off there is nothing to send it to, and Varlock still wants a host.
-		if (spec.network?.allowed.length && k.mode === 'masked' && !hosts.length)
+		if (spec.network?.allowed.length && !hosts.length)
 			blocks.push(`${k.name} has nowhere to go: none of its hosts (${k.hosts.join(', ')}) is an allowed website.`);
-		const value = k.file ? `cat '${k.file}'` : `'${bin}' printenv --path '${own}' ${k.name}`;
+		const value = k.file ? `cat '${k.file}'` : `/bin/sh '${k.lookUp}' ${k.name}`;
 		return [
 			'# @sensitive',
-			...(k.mode === 'masked'
-				? [`# @proxy(domain=[${(hosts.length ? hosts : ['none.invalid']).map((h) => `"${h}"`).join(', ')}])`, `# @placeholder=${placeholderFor(k.name)}`]
-				: ['# @proxy=passthrough']),
+			`# @proxy(domain=[${(hosts.length ? hosts : ['none.invalid']).map((h) => `"${h}"`).join(', ')}])`,
+			`# @placeholder=${placeholderFor(k.name)}`,
 			`${k.name}=exec(\`${value}\`)`
 		].join('\n');
 	});
@@ -113,19 +80,7 @@ function compile(spec: CredentialSpec): CredentialPlan {
 # Runs the command it is given with Varlock in front: keys are placeholders, and requests go through Varlock.
 set -eu
 umask 077
-root=${q(spec.certDir)}
-# Each run has a folder named after its process. Clear away those of runs that are over.
-for old in "$root"/*; do
-	pid=\${old##*/}
-	case $pid in *[!0-9]*) continue ;; esac
-	kill -0 "$pid" 2>/dev/null || { rm -f "$old"/*.pem "$old"/*.sb; rmdir "$old" 2>/dev/null || :; }
-done
-certs=$root/$$
-mkdir -p "$certs"
-# Certificates this machine trusts on top of the usual ones, for example those of a company proxy.
-for f in "\${SSL_CERT_FILE:-}" "\${NODE_EXTRA_CA_CERTS:-}"; do
-	if [ -f "$f" ]; then cat "$f"; echo; fi
-done > "$certs/machine.pem"
+${certFolder(spec.certDir)}
 if [ -s "$certs/machine.pem" ]; then export NODE_EXTRA_CA_CERTS="$certs/machine.pem"; fi
 exec ${line(bin, 'proxy', 'run', '--new', '--no-allow-reload', '--inject', 'vars', '--path', path.join(spec.dir, SCHEMA_FILE))} --cert-dir "$certs" -- /bin/sh -c '
 at=\${HTTPS_PROXY#*://}
@@ -133,14 +88,11 @@ export SEREBRO_KEY_PROXY="\${at%/}"
 # Varlock replaces the list of trusted certificates with its own. Put both together.
 all=$1/all.pem
 cat "$1/combined-ca.pem" "$1/machine.pem" > "$all"
-# Nothing here is secret, and in a container the agent can be another user.
-chmod a+rx "$1" && chmod a+r "$all"
-export SSL_CERT_FILE="$all" CURL_CA_BUNDLE="$all" REQUESTS_CA_BUNDLE="$all" GIT_SSL_CAINFO="$all" CARGO_HTTP_CAINFO="$all" DENO_CERT="$all" NODE_EXTRA_CA_CERTS="$all"
+${TRUST}
 shift
 exec "$@"' sh "$certs" "$@"
 `;
 
-	const fetched = spec.keys.filter((k) => !k.file).map((k) => k.name);
 	return {
 		files: [
 			{ name: SCHEMA_FILE, content: schema },
@@ -151,9 +103,7 @@ exec "$@"' sh "$certs" "$@"
 		wrap: line('/bin/sh', path.join(spec.dir, SCRIPT)),
 		denyRead: OWN_FOLDERS.filter((p) => spec.stat(spec.resolve(p)) !== null).map((value) => ({ value, source: 'runtime', note: "Varlock's own files" })),
 		note: `${spec.network ? "Varlock is the agent's only way out: it lets requests to the allowed websites through and refuses the rest. " : ''}${
-			spec.keys.some((k) => k.mode === 'masked') ? 'Varlock swaps the placeholder for the real key outside the sandbox, only in HTTPS requests to the hosts of that key.' : ''
-		}${
-			fetched.length ? ` It gets ${fetched.join(', ')} from your schema at every start.` : ''
+			spec.keys.length ? 'Varlock swaps the placeholder for the real key outside the sandbox, only in HTTPS requests to the hosts of that key.' : ''
 		}`.trim()
 	};
 }
@@ -163,17 +113,7 @@ export const varlock: CredentialManagerPlugin = {
 	label: 'Varlock',
 	vendor: 'DMNO',
 	homepage: 'https://varlock.dev/sandboxes/overview/',
-	summary: 'Gives the agent placeholders and fills in the real keys on the way out. It can also fetch keys from 1Password, AWS, Google Cloud, Azure and other vaults.',
-	options: [
-		{
-			id: 'schema',
-			label: 'Your Varlock schema (optional)',
-			type: 'text',
-			default: '',
-			placeholder: '~/keys/.env.schema',
-			help: 'Keys without a value here are looked up in this file each time the agent starts. Only the values are used: which hosts get a key is set here, not by @proxy rules in the file.'
-		}
-	],
+	summary: 'Gives the agent placeholders and fills in the real keys on the way out. It can also look keys up in 1Password, AWS, Google Cloud, Azure and other vaults.',
 	quirks: [
 		'With sandbox-runtime and nono, the sandbox limits the websites and Varlock fills in the keys. With the others it is the only way out and does both, so they can limit websites too.',
 		'It opens HTTPS connections with its own certificate: those to the hosts of a key, or all of them when it is the only way out. Clients that pin certificates refuse that.',
@@ -188,6 +128,31 @@ export const varlock: CredentialManagerPlugin = {
 		if (!bin) return [tool('varlock', 'varlock', fix)];
 		return [{ name: 'varlock', ok: true, detail: bin }, answersTo('Varlock has the credential proxy', [bin, 'proxy', 'run', '--help'], `Update Varlock: ${fix}`)];
 	},
-	fetches: (options) => !!options.schema?.trim(),
-	compile
+	compile,
+	source: {
+		summary: 'looks keys up through a Varlock schema of your own, which can get them from many vaults.',
+		options: [
+			{
+				id: 'schema',
+				label: 'Your Varlock schema',
+				type: 'text',
+				default: '',
+				placeholder: '~/keys/.env.schema',
+				help: 'Only the values are used. Which hosts get a key is set here, not by @proxy rules in the file.'
+			}
+		],
+		compile(spec) {
+			const { file, blocks, denyRead } = ownFile({
+				spec,
+				label: 'Varlock',
+				what: 'schema',
+				given: spec.options.schema,
+				inFolder: '.env.schema',
+				// Others, such as plugins and vaults, are not files the agent could change.
+				includes: (text) => [...text.matchAll(/@import\(\s*["']?((?:\.{1,2}|~)?\/[^"',)\s]*)/g)].map((m) => m[1]),
+				folders: OWN_FOLDERS
+			});
+			return { print: `exec ${line(varlockBinary() ?? 'varlock', 'printenv', '--path', file ?? '')} "$1"`, blocks, denyRead };
+		}
+	}
 };
