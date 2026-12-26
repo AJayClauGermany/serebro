@@ -14,7 +14,6 @@ import { Effect } from 'effect';
 import type { LaunchView } from '#lib/types.ts';
 import { FileSystemError } from './errors.ts';
 import { compileFor, ENV_FILE, generatedDir, prepareSandbox, removeKeyFiles, type CompiledPolicy } from './policy.ts';
-import { workspacePath } from './policy-file.ts';
 import { PROXY_ENV } from './sandbox-provider.ts';
 import type { StoredEnvironment } from './schemas.ts';
 import { q, shellQuote } from './shell.ts';
@@ -29,7 +28,7 @@ const envFile = (compiled: CompiledPolicy) =>
 /** Variables a program around this machine's own files keeps. Everything else in your shell stays out of the sandbox. */
 const KEEP = ['HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'COLORTERM', 'TERM_PROGRAM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', ...PROXY_ENV];
 
-export function launchScript(env: Pick<StoredEnvironment, 'name' | 'workspace'>, compiled: CompiledPolicy, dir: string): string {
+export function launchScript(env: Pick<StoredEnvironment, 'name'>, compiled: CompiledPolicy, dir: string): string {
 	const { plan, report } = compiled;
 	const out = [
 		'#!/bin/sh',
@@ -51,7 +50,7 @@ export function launchScript(env: Pick<StoredEnvironment, 'name' | 'workspace'>,
 		out.push('', `if [ -e ${q(p)} ]; then`, `	echo ${shellQuote(`${p} exists now, and a rule is about it. Prepare the sandbox again in Serebro first.`)} >&2`, '	exit 1', 'fi');
 	out.push('', `. ${q(path.join(dir, ENV_FILE))}`);
 	if (compiled.createDirs.length) out.push(`mkdir -p ${compiled.createDirs.map(q).join(' ')}`);
-	out.push(`cd ${q(workspacePath(env))}`);
+	out.push(`cd ${q(compiled.workDir)}`);
 	for (const step of plan.launch.setup ?? []) out.push('', `echo ${shellQuote(`> ${step.title}`)} >&2`, step.command);
 	out.push('', `exec ${plan.launch.run} "$@"`, '');
 	return out.join('\n');
@@ -81,7 +80,7 @@ export function launchView(env: StoredEnvironment, compiled: CompiledPolicy): La
 		steps: blocked
 			? []
 			: [
-					{ title: 'Load the variables and go to the project', command: `. ${q(path.join(dir, ENV_FILE))}\ncd ${q(workspacePath(env))}` },
+					{ title: `Load the variables and go to the ${compiled.report.filesystem.project === 'none' ? 'empty folder it starts in' : 'project'}`, command: `. ${q(path.join(dir, ENV_FILE))}\ncd ${q(compiled.workDir)}` },
 					...(plan.launch.setup ?? []),
 					{ title: 'Start the agent', command: plan.launch.run }
 				],

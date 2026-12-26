@@ -195,6 +195,8 @@ export const vercel: SandboxPlugin = {
 		{ id: 'vcpus', label: 'CPUs', type: 'text', default: '', placeholder: '4' }
 	],
 	quirks: ['Needs a Vercel account: run "sandbox login" once.', 'The whole project is uploaded, including files git ignores.'],
+	// It works on a copy: your own files never change.
+	readOnlyProject: true,
 	settingsLabel: 'Vercel Sandbox settings',
 	verified: 'docs',
 	checks: () => [tool('sandbox', 'sandbox (Vercel Sandbox CLI)', 'npm install -g sandbox')],

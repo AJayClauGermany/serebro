@@ -28,7 +28,7 @@ Each agent also has settings of its own, such as its default model. Those belong
 
 ## Workspace
 
-The workspace is one folder on your machine: the project the agent works on. The agent starts there and can read and change anything in it.
+The workspace is one folder on your machine: the project the agent works on. The agent starts there and, unless you choose otherwise, can read and change anything in it.
 
 With almost every sandbox it is your real folder, not a copy. (OpenShell and Vercel Sandbox do use a copy, and you bring the result back.) When the agent edits a file, the file on your disk changes, and you can open it in your editor straight away. This is what makes the agent useful, and it is also why the rest of the rules matter. If you want a safety net for the workspace itself, use version control: commit before a big task, and review the diff after.
 
@@ -70,6 +70,10 @@ A new environment starts closed: the agent can write only in the workspace, reac
 
 You can have several environments for the same project. For example, a strict one for exploring unfamiliar code, and a looser one with package installs allowed for routine work. They are cheap to make.
 
+### Baseline
+
+A baseline is one file with the rules every new environment starts from. It has a level for files, network and keys, and does not name an agent or a sandbox, so the same file works with any of them. You can send it to others. Each environment then shows where it differs. See [Share one set of rules with a baseline](../how-to/share-a-baseline.md).
+
 ### The access panel
 
 Serebro turns each environment into two things at once: the settings it gives the sandbox, and a plain-language summary called the access panel (**What the agent can touch**). Both are produced together from the same data, so the panel matches the settings the sandbox was given.
@@ -108,6 +112,7 @@ This changes what you need to pay attention to. You no longer review each comman
 | Concept | Where you see it |
 |---|---|
 | Environment | A card on the home page. Its own page. The **New** and **Edit** forms. |
+| Baseline | The **Baseline** page, and a box beside the form and on the environment page. |
 | Workspace, agent, rules, keys | Fields on the environment form. |
 | Sandbox | The **Sandboxes** page, the **Sandbox** section of the form, and **Enforced by** at the top of the access panel. |
 | Agent settings | The **Agents** page. |

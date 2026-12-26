@@ -265,6 +265,7 @@ export const microsandbox: SandboxPlugin = {
 		{ id: 'cpus', label: 'CPUs', type: 'text', default: '', placeholder: '2' }
 	],
 	quirks: ['Needs hardware virtualization (KVM on Linux, Apple silicon on a Mac).', 'To check website names in HTTPS it opens the connection with its own certificate. Clients that pin certificates refuse that.'],
+	readOnlyProject: true,
 	settingsLabel: 'Sandboxfile',
 	verified: 'config',
 	checks(platform) {
@@ -489,6 +490,8 @@ export const openshell: SandboxPlugin = {
 	traits: { reads: 'listed', home: 'own', processes: 'hidden', project: 'copy', tools: 'image' },
 	options: [IMAGE_OPTION, { id: 'user', label: 'User in the image', type: 'text', default: 'node', help: 'OpenShell refuses to run as root.' }],
 	quirks: ['Needs an OpenShell gateway running.', 'Changes stay in the sandbox until you download them.'],
+	// It works on a copy: your own files never change.
+	readOnlyProject: true,
 	settingsLabel: 'OpenShell policy',
 	verified: 'docs',
 	checks(platform) {

@@ -56,6 +56,7 @@ Everything is in the data folder. The **System** box on the home page shows its 
 | Path | Contents |
 |---|---|
 | `environments.json` | Environment settings. No key values. |
+| `baseline.toml` | Your [baseline](baseline-file.md), if you have one. `baseline.json` if you wrote it in JSON. No key values. |
 | `secrets.json` | Key values. Readable only by your user account. |
 | `sessions.json` | The list of chats. |
 | `messages/` | Chat transcripts. |
@@ -67,7 +68,7 @@ With every sandbox the data folder is kept out of the agent's reach.
 
 When you use the **Agents** page, Serebro also changes that agent's own [settings files](agents.md#settings-files) in your home folder.
 
-Outside the data folder, Serebro creates a private temp folder for each environment at `~/.cache/serebro/tmp/<environment id>`. With Varlock or fnox, `~/.cache/serebro/certs/<environment id>` holds the certificates of running agents. There are no keys in it.
+Outside the data folder, Serebro creates a private temp folder for each environment at `~/.cache/serebro/tmp/<environment id>`. If the project folder is not shared, the agent starts in `~/.cache/serebro/empty/<environment id>`. With Varlock or fnox, `~/.cache/serebro/certs/<environment id>` holds the certificates of running agents. There are no keys in it.
 
 To back up or move Serebro, copy the data folder. Treat the whole folder like a password file, because `secrets.json`, `sandboxes/` and `backups/` can all hold keys. The launch scripts contain full paths, so click **Prepare again** on each environment after a move.
 

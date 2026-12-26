@@ -46,6 +46,7 @@ function candidates(env: StoredEnvironment, sandboxId: string): DifferenceChoice
 		if (masked.length > 1) add('Give the agent the real keys', 'looser', { keyModes: Object.fromEntries(masked.map((m) => [m, 'direct' as const])) });
 		for (const name of masked) add(`Remove ${name}`, 'stricter', { dropKeys: [name] });
 	}
+	if (f.project === 'read') add('Let the agent change the project', 'looser', { filesystem: { project: 'read-write' } });
 	for (const v of f.denyWrite) add(`Let the agent change ${v}`, 'looser', { filesystem: { denyWrite: without(f.denyWrite, v) } });
 	for (const v of f.denyRead) add(`Let the agent read ${v}`, 'looser', { filesystem: { denyRead: without(f.denyRead, v) } });
 	for (const v of f.readWrite) add(`Do not share ${v}`, 'stricter', { filesystem: { readWrite: without(f.readWrite, v) } });

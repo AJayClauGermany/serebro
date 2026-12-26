@@ -4,10 +4,13 @@
 	import type {
 		AccessReport,
 		ApprovalMode,
+		BaselineStart,
 		CredentialManagerInfo,
 		CredentialMode,
+		Difference,
 		EnvironmentPatch,
 		EnvironmentView,
+		FileAccess,
 		HarnessId,
 		HarnessInfo,
 		ImportedRules,
@@ -22,6 +25,7 @@
 	import { APPROVAL, modelAfter } from '#lib/client.ts';
 	import { applyPatch } from '#lib/patch.ts';
 	import AccessPanel from './AccessPanel.svelte';
+	import DifferenceList from './DifferenceList.svelte';
 	import ImportRules from './ImportRules.svelte';
 	import ListEditor from './ListEditor.svelte';
 	import OptionFields from './OptionFields.svelte';
@@ -34,12 +38,15 @@
 		sandboxes,
 		credentialManagers,
 		existing = null,
+		baseline = null,
 		defaults
 	}: {
 		harnesses: HarnessInfo[];
 		sandboxes: SandboxBackendInfo[];
 		credentialManagers: CredentialManagerInfo[];
 		existing?: EnvironmentView | null;
+		/** What a new environment starts from, when there is a baseline. */
+		baseline?: BaselineStart | null;
 		defaults: { denyRead: string[]; denyWrite: string[]; packageDomains: string[] };
 	} = $props();
 
@@ -52,25 +59,30 @@
 		hint: string;
 	}
 
-	// Form state, seeded once from the existing environment (or sensible defaults).
+	// Form state, seeded once from the existing environment, the baseline or sensible defaults.
 	const init = untrack(() => existing);
+	const base = untrack(() => baseline);
+	const start = init ?? base;
 	const seedHarnesses = untrack(() => harnesses);
 	const seedDefaults = untrack(() => defaults);
 	let name = $state(init?.name ?? '');
 	let workspace = $state(init?.workspace ?? '');
 	let harness = $state<HarnessId>(init?.harness ?? 'claude-code');
 	let model = $state(init?.model ?? seedHarnesses.find((h) => h.id === 'claude-code')?.defaultModel ?? '');
-	let reads = $state<ReadMode>(init?.filesystem.reads ?? 'auto');
-	let readWrite = $state<string[]>(init?.filesystem.readWrite ?? []);
-	let denyRead = $state<string[]>(init?.filesystem.denyRead ?? [...seedDefaults.denyRead]);
-	let allowRead = $state<string[]>(init?.filesystem.allowRead ?? []);
-	let denyWrite = $state<string[]>(init?.filesystem.denyWrite ?? [...seedDefaults.denyWrite]);
-	let networkMode = $state<NetworkMode>(init?.network.mode ?? 'limited');
-	let allowedDomains = $state<string[]>(init?.network.allowedDomains ?? []);
-	let deniedDomains = $state<string[]>(init?.network.deniedDomains ?? []);
-	let packageManagers = $state(init?.network.packageManagers ?? false);
-	let harnessDefaults = $state(init?.network.harnessDefaults ?? true);
-	let allowLocalBinding = $state(init?.network.allowLocalBinding ?? false);
+	let project = $state<FileAccess>(start?.filesystem.project ?? 'read-write');
+	let reads = $state<ReadMode>(start?.filesystem.reads ?? 'auto');
+	let readWrite = $state<string[]>(start?.filesystem.readWrite ?? []);
+	let denyRead = $state<string[]>(start?.filesystem.denyRead ?? [...seedDefaults.denyRead]);
+	let allowRead = $state<string[]>(start?.filesystem.allowRead ?? []);
+	/** Protected paths that somebody chose, and not the pre-filled ones. */
+	const chosenDenyWrite = init?.filesystem.denyWrite ?? (base?.filesystem.denyWrite.length ? base.filesystem.denyWrite : null);
+	let denyWrite = $state<string[]>(chosenDenyWrite ?? [...seedDefaults.denyWrite]);
+	let networkMode = $state<NetworkMode>(start?.network.mode ?? 'limited');
+	let allowedDomains = $state<string[]>(start?.network.allowedDomains ?? []);
+	let deniedDomains = $state<string[]>(start?.network.deniedDomains ?? []);
+	let packageManagers = $state(start?.network.packageManagers ?? false);
+	let harnessDefaults = $state(start?.network.harnessDefaults ?? true);
+	let allowLocalBinding = $state(start?.network.allowLocalBinding ?? false);
 	let sandbox = $state<SandboxChoice>(init?.sandbox ?? 'auto');
 	// The sandbox that will actually run: the chosen one, or the one "auto" picks on this machine.
 	const backend = $derived(sandboxes.find((b) => (sandbox === 'auto' ? b.preferred : b.id === sandbox)) ?? sandboxes[0]);
@@ -87,12 +99,13 @@
 	const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 	let editedDenyWrite = false;
 	$effect(() => {
-		if (init || editedDenyWrite) return;
+		if (chosenDenyWrite || editedDenyWrite) return;
 		const now = untrack(() => denyWrite);
 		if (now.length && !sameList(now, seedDefaults.denyWrite)) editedDenyWrite = true;
 		else denyWrite = canProtect ? [...seedDefaults.denyWrite] : [];
 	});
-	let policyMode = $state(init?.policyFile.mode ?? 'auto');
+	// A policy file would replace the rules of the baseline.
+	let policyMode = $state(init?.policyFile.mode ?? (base ? 'off' : 'auto'));
 	let policyPath = $state(init?.policyFile.path ?? '');
 	let addAgentNeeds = $state(init?.policyFile.addAgentNeeds ?? true);
 	let credentialManager = $state(init?.credentialManager ?? 'sandbox');
@@ -101,10 +114,17 @@
 	let credentialSource = $state(init?.credentialSource ?? 'none');
 	let credentialSourceOptions = $state<Record<string, string>>({ ...init?.credentialSourceOptions });
 	const source = $derived(credentialManagers.find((m) => m.source && m.id === credentialSource));
-	let credentials = $state<CredRow[]>(
-		init?.credentials.map((c) => ({ ...c, value: '' })) ??
-			[{ name: 'ANTHROPIC_API_KEY', mode: 'direct', injectHosts: [], value: '', hasValue: false, hint: '' }]
-	);
+	const blankRow = (name = '', mode: CredentialMode = 'direct', injectHosts: string[] = []): CredRow => ({ name, mode, injectHosts, value: '', hasValue: false, hint: '' });
+	/** A row for an agent's usual key, or null when the baseline gives no keys. A masked one goes only to that agent's model. */
+	const agentKey = (name: string, h: HarnessInfo | undefined) =>
+		base?.keys === 'none' ? null : base?.keys === 'masked' ? blankRow(name, 'masked', [...(h?.domains ?? [])]) : blankRow(name);
+	function firstCredentials(): CredRow[] {
+		if (init) return init.credentials.map((c) => ({ ...c, value: '' }));
+		const rows = (base?.credentials ?? []).map((c) => blankRow(c.name, c.mode, [...c.injectHosts]));
+		const own = rows.some((r) => r.name === 'ANTHROPIC_API_KEY') ? null : agentKey('ANTHROPIC_API_KEY', seedHarnesses.find((h) => h.id === 'claude-code'));
+		return own ? [own, ...rows] : rows;
+	}
+	let credentials = $state<CredRow[]>(firstCredentials());
 
 	let saving = $state(false);
 	let error = $state('');
@@ -115,6 +135,8 @@
 		init && { sandbox: init.sandbox, harness: init.harness, sandboxOptions: init.sandboxOptions, policyFile: init.policyFile }
 	);
 	let review = $state.raw<SwitchReview | null>(null);
+	/** What is not like the baseline. Null when there is none. */
+	let beyond = $state.raw<Difference[] | null>(null);
 	let openSection = $state<Record<string, boolean>>({ sandbox: !init, import: false, policy: false, files: false, network: false, creds: !init });
 	const fileInUse = $derived(report && report.policy.source !== 'form' ? report.policy : null);
 
@@ -131,7 +153,8 @@
 		for (const env of next.credentialEnv) {
 			if (!credentials.some((c) => c.name === env)) {
 				const blank = credentials.findIndex((c) => !c.value && !c.hasValue && prev.credentialEnv.includes(c.name));
-				const row: CredRow = { name: env, mode: 'direct', injectHosts: [], value: '', hasValue: false, hint: '' };
+				const row = agentKey(env, next);
+				if (!row) continue;
 				if (blank >= 0) credentials[blank] = row;
 				else credentials.push(row);
 			}
@@ -168,7 +191,7 @@
 	/** Use a choice from the list of differences. */
 	function pick(patch: EnvironmentPatch) {
 		const next = applyPatch(payload(), patch);
-		({ reads, readWrite, denyRead, allowRead, denyWrite } = next.filesystem);
+		({ project, reads, readWrite, denyRead, allowRead, denyWrite } = next.filesystem);
 		if (patch.filesystem) editedDenyWrite = true;
 		({ allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding } = next.network);
 		networkMode = next.network.mode;
@@ -189,7 +212,7 @@
 			sandbox,
 			sandboxOptions,
 			approval,
-			filesystem: { reads, readWrite, denyRead, allowRead, denyWrite },
+			filesystem: { project, reads, readWrite, denyRead, allowRead, denyWrite },
 			network: { mode: networkMode, allowedDomains, deniedDomains, packageManagers, harnessDefaults, allowLocalBinding },
 			// Policy files are sandbox-runtime files. Other sandboxes refuse to run unless they are off.
 			policyFile: { mode: backend.policyFiles ? policyMode : ('off' as const), path: policyPath, addAgentNeeds },
@@ -215,7 +238,7 @@
 			if (!res.ok) return;
 			const preview = await res.json();
 			// A slow answer about an older version of the form must not replace a newer one.
-			if (current) ({ report, fit, review } = preview);
+			if (current) ({ report, fit, review, baseline: beyond } = preview);
 		}, 250);
 		return () => {
 			current = false;
@@ -247,7 +270,7 @@
 	const fsSummary = $derived(
 		fileInUse
 			? `From ${fileInUse.source} policy file`
-			: `${1 + readWrite.length} writable · ${denyRead.length} hidden · ${denyWrite.length} protected`
+			: `${{ 'read-write': '', read: 'Project read-only · ', none: 'Project not shared · ' }[project]}${(project === 'read-write' ? 1 : 0) + readWrite.length} writable · ${denyRead.length} hidden · ${denyWrite.length} protected`
 	);
 	const policySummary = $derived(
 		policyMode === 'off'
@@ -287,6 +310,14 @@
 	<form class="box pad stack form" onsubmit={save}>
 		<h1>{existing ? 'Edit environment' : 'New environment'}</h1>
 
+		{#if base?.error}
+			<div class="error small">The <a href="/baseline">baseline</a> cannot be used until it is fixed.{existing ? '' : ' Until then this form starts with everything locked down.'}</div>
+		{:else if base && !existing}
+			<div class="notice small">
+				Starts from the <a href="/baseline">baseline</a>{base.name ? ` "${base.name}"` : ''}. Add what this environment needs. The panel shows what goes beyond it.
+			</div>
+		{/if}
+
 		<label class="field">
 			Name
 			<input bind:value={name} placeholder="My app" required />
@@ -294,7 +325,7 @@
 
 		<label class="field">
 			Workspace folder
-			<span class="hint">The project folder on this machine. The agent can read and write here, and starts here.</span>
+			<span class="hint">The project folder on this machine. The agent works here. What it may do with it is under Files.</span>
 			<input bind:value={workspace} placeholder="/home/you/code/my-app" required />
 		</label>
 
@@ -402,6 +433,15 @@
 				Use absolute paths or <code>~/…</code>.
 			</div>
 			<div class="field-block">
+				<h3>The project folder</h3>
+				{#each [['read-write', 'Read and write', 'the agent can change your files'], ['read', 'Read only', 'the agent can look at your files but not change them'], ['none', 'Not shared', 'the agent starts in an empty folder of its own and cannot see the project']] as [id, label, help]}
+					<label class="check">
+						<input type="radio" name="project" bind:group={project} value={id} />
+						<span><strong>{label}</strong>: {help}</span>
+					</label>
+				{/each}
+			</div>
+			<div class="field-block">
 				<h3>Files you do not list</h3>
 				<p class="small muted">Sandboxes differ here. Pick one of the last two to get the same in every sandbox.</p>
 				{#each [['auto', `Whatever ${backend.label} does`, unlistedReads], ['listed', 'Hide them', 'the agent sees only system folders and what you list'], ['open', 'Let the agent read them', 'except the hidden paths below']] as [id, label, help]}
@@ -415,7 +455,7 @@
 			</div>
 			<div class="field-block">
 				<h3>Extra writable folders</h3>
-				<p class="small muted">The workspace is always writable{backend.capabilities.home.support === 'no' ? '' : ", and so is the agent's own config folder"}.</p>
+				{#if backend.capabilities.home.support !== 'no'}<p class="small muted">The agent's own config folder is always writable.</p>{/if}
 				<ListEditor bind:items={readWrite} placeholder="~/code/shared-lib" />
 			</div>
 			<div class="field-block">
@@ -559,7 +599,7 @@
 			<div>
 				<button
 					type="button"
-					onclick={() => credentials.push({ name: '', mode: 'direct', injectHosts: [], value: '', hasValue: false, hint: '' })}
+					onclick={() => credentials.push(blankRow('', !base || base.keys === 'full' ? 'direct' : 'masked'))}
 				>+ Add credential</button>
 			</div>
 		</Section>
@@ -574,6 +614,15 @@
 
 	<aside class="side stack">
 		{#if review}<div class="box pad"><Review {review} onpick={pick} /></div>{/if}
+		{#if beyond}
+			<section class="box pad stack" aria-label="Compared with the baseline">
+				<div class="small">
+					<strong>Compared with the <a href="/baseline">baseline</a></strong>:
+					{beyond.some((d) => d.kind === 'looser') ? 'this environment gives the agent more.' : 'nothing goes beyond it.'}
+				</div>
+				{#if beyond.length}<DifferenceList differences={beyond} onpick={pick} />{/if}
+			</section>
+		{/if}
 		<AccessPanel {report} />
 	</aside>
 </div>

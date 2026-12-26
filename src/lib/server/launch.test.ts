@@ -49,7 +49,7 @@ const input: EnvironmentInput = {
 	sandbox: 'fake',
 	sandboxOptions: {},
 	approval: 'auto',
-	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
+	filesystem: { project: 'read-write', reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 	credentialManager: 'sandbox',
@@ -141,6 +141,6 @@ describe('launch', () => {
 
 	it('cannot be broken out of by a name', () => {
 		const compiled = { plan: { launch: { run: 'true' } }, report: { sandbox: { label: 'Fake', kind: 'container' } }, createDirs: [] } as unknown as CompiledPolicy;
-		expect(launchScript({ name: input.name, workspace: ws }, compiled, '/d').split('\n')[1]).toBe('# Demo rm -rf /: Fake');
+		expect(launchScript({ name: input.name }, compiled, '/d').split('\n')[1]).toBe('# Demo rm -rf /: Fake');
 	});
 });

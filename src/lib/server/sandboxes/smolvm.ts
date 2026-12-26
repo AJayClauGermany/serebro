@@ -168,6 +168,7 @@ export const smolvm: SandboxPlugin = {
 		{ id: 'cpus', label: 'CPU limit', type: 'text', default: '', placeholder: '4' }
 	],
 	quirks: ['It cannot share a single file, or protect one inside a folder it shares.', 'On Linux it needs KVM, which most cloud machines do not have.'],
+	readOnlyProject: true,
 	settingsLabel: 'smolvm arguments',
 	verified: 'docs',
 	checks(platform) {

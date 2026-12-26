@@ -10,7 +10,7 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 |---|---|---|---|---|---|---|---|---|
 | **sandbox-runtime (srt)** | On this machine | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | **nono** | On this machine | macOS only | No | Yes | Yes | With a manager | Linux only | Yes |
-| **Fence** | On this machine | Yes. On Linux, only directly inside the folder | Yes | Yes | Yes | With a manager | Yes | Yes |
+| **Fence** | On this machine | Yes. On Linux, only directly inside the folder | Yes. On Linux, only directly inside the folder | Yes | Yes | With a manager | Yes | Yes |
 | **Agent Safehouse** | On this machine | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
 | **Docker** | Container | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
 | **Podman** | Container | Yes | Yes | Yes | With a manager | With a manager | Yes | Yes |
@@ -26,8 +26,27 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 
 - **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
 - **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
-
 - **With a manager**: the sandbox cannot do it alone, but can when paired with [Varlock or fnox](#credential-managers).
+
+Every sandbox can leave the project folder out completely (**Not shared**). All can share it **Read only** too, except Docker Sandboxes, brig and asb. With OpenShell and Vercel Sandbox the project is a copy, so your own files never change either way.
+
+## Folders inside folders
+
+A rule for a folder holds until a rule for something inside it says otherwise. So you can share a folder, hide a part of it, and share something in that part again. How deep that can go differs:
+
+| | How deep it can go |
+|---|---|
+| **sandbox-runtime** on Linux, **Docker** | Any combination. Every one was tried, four levels deep. |
+| **Podman**, **yolobox**, **Apple container** | Any combination, set up in the same way as Docker. Not tried. |
+| **Agent Safehouse** | Any, except a writable folder in a read-only one that is itself in a writable one. Not tried. |
+| **sandbox-runtime** on macOS | Two levels. Something opened again inside a closed part is left out, with a warning. Not tried. |
+| **Fence** on Linux | A few. Inside a writable folder, only something directly in it can be closed. What is opened again inside a closed part cannot have closed parts of its own. |
+| **nono** on Linux | Only more access going inwards, such as a writable folder in a read-only one. Nothing can be closed inside a shared folder. |
+| **nono** on macOS | Hidden and shared, in any order. Nothing can be read-only inside a writable folder. Not tried. |
+| **Docker Sandboxes** | A path can be read-only inside a writable folder. Nothing can be hidden inside a shared one. |
+| The others | Nothing can be closed inside a shared folder. |
+
+Where a sandbox would let the agent do more than the rules say, the environment does not start. Where it can only do less, it starts with a warning.
 
 ## What they do where no rule says anything
 
@@ -141,7 +160,7 @@ On Windows, run Serebro in WSL2.
 ### Fence
 
 - **Any website** is refused. Fence would then share your machine's own network, `localhost` included.
-- On Linux only paths that exist at the start can be protected, and a hidden path must be directly inside the folder the agent may write.
+- On Linux only paths that exist at the start can be protected. A hidden or protected path must be directly inside the folder the agent may write. Deeper down, the agent could rename the folder around it.
 - It does not stop the agent from using Unix sockets on Linux. Serebro hides `/run`, where Docker and other services keep theirs. Hide any you keep elsewhere.
 - It does not use your network's proxy, except together with Varlock.
 - It refuses some commands of its own accord, such as `shutdown`. You can turn that off in the **Sandbox** section.
