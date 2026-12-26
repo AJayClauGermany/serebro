@@ -55,6 +55,12 @@ export type ReadMode =
 /** What the agent may do with a folder. */
 export type FileAccess = 'none' | 'read' | 'read-write';
 
+/** A path and how much the agent may do there, until a path inside it says otherwise. */
+export interface PathRule {
+	path: string;
+	access: FileAccess;
+}
+
 export interface FilesystemConfig {
 	/** The project folder. With `none` the agent starts in an empty folder of its own. */
 	project: FileAccess;
@@ -574,12 +580,10 @@ export interface Baseline {
 	files: {
 		/** The project folder. */
 		access: FileAccess;
-		/** Files outside the project that no list below mentions. */
+		/** Files outside the project that `paths` does not mention. */
 		elsewhere: 'none' | 'read';
-		write: string[];
-		read: string[];
-		hide: string[];
-		protect: string[];
+		/** Exceptions, as deep as you like. The deepest one around a file decides about it. */
+		paths: PathRule[];
 	};
 	network: {
 		access: 'off' | 'on';

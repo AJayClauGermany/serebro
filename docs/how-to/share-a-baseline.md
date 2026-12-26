@@ -27,21 +27,45 @@ The file holds the names of keys, never their values, so it is safe to send.
 
 3. Add exceptions in the text, such as one website or one key. **Exceptions you can add** lists them. For example:
 
-   ```json
-   {
-     "version": 1,
-     "name": "Acme",
-     "files": { "access": "read-write", "protect": [".env"] },
-     "network": { "access": "off", "modelApi": true, "allow": ["registry.npmjs.org"] },
-     "credentials": { "access": "masked" }
-   }
+   ```toml
+   version = 1
+   name = "Acme"
+
+   [files]
+   access = "read-write"
+
+   [files.paths]
+   ".env" = "read"
+
+   [network]
+   access = "off"
+   modelApi = true
+   allow = ["registry.npmjs.org"]
+
+   [credentials]
+   access = "masked"
    ```
 
 4. Click **Check & save**. A misspelled setting is refused, with its name.
 
-With everything closed, an agent cannot reach its model. Most teams want at least `"modelApi": true`.
+With everything closed, an agent cannot reach its model. Most teams want at least `modelApi = true`.
 
 **Sandboxes** on the same page then shows which ones can enforce the file, and why others cannot.
+
+## Allow a folder, but not everything in it
+
+Under `[files.paths]`, a path holds until a path inside it says otherwise. So you can share a folder, close a part of it, and open something in that part again, as deep as you like:
+
+```toml
+[files.paths."~/work"]
+"." = "read"                   # ~/work itself
+clients = "none"               # but not this folder
+"clients/acme" = "read-write"  # except this one in it
+```
+
+Always put a path in quotes when it has a dot, a slash or a `~`.
+
+Not every sandbox can do this. After saving, look at **Sandboxes** on the same page. [How deep each one can go](../reference/sandboxes.md#folders-inside-folders) has the details.
 
 ## Make one from an environment you already have
 
@@ -54,7 +78,7 @@ With everything closed, an agent cannot reach its model. Most teams want at leas
 
 Click **Download** and send the file, or keep it in a repository.
 
-To set up many machines, copy the file to `baseline.json` in each [data folder](../reference/server-settings.md#where-data-is-kept). Serebro reads it again each time, so no restart is needed.
+To set up many machines, copy the file to `baseline.toml` in each [data folder](../reference/server-settings.md#where-data-is-kept). Serebro reads it again each time, so no restart is needed.
 
 ## Use one you were sent
 

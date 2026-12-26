@@ -2,6 +2,7 @@
 	// The baseline: one shared file with the rules every environment starts from.
 	import { untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { formatOf, parseText, setLevel } from '#lib/baseline-text.ts';
 	import { messageOf, send } from '#lib/client.ts';
 	import type { PageProps } from './$types';
 
@@ -17,6 +18,17 @@
 		{ id: 'credentials', label: 'Credentials', levels: [['none', 'Nothing'], ['masked', 'Masked'], ['full', 'Full value']] }
 	] as const;
 
+	const EXAMPLE = `[files.paths]
+".env" = "read"            # in the project
+
+[files.paths."~/work"]
+"." = "read"               # ~/work itself
+clients = "none"           # but not this folder
+"clients/acme" = "read-write"  # except this one in it
+
+[credentials.keys]
+NPM_TOKEN = { access = "masked", hosts = ["registry.npmjs.org"] }`;
+
 	const saved = $derived(data.content ?? '');
 	let text = $state(untrack(() => data.draft?.content ?? data.content ?? data.lockedDown));
 	let errors = $state<string[]>([]);
@@ -24,21 +36,15 @@
 	let busy = $state(false);
 	const dirty = $derived(text.trim() !== saved.trim());
 
-	/** The file as data, or null while it is not valid JSON. */
+	/** The file as data, or null while it is not valid. */
 	const doc = $derived.by((): Record<string, any> | null => {
 		try {
-			const v = JSON.parse(text);
-			return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : null;
+			return parseText(text) as Record<string, any>;
 		} catch {
 			return null;
 		}
 	});
 	const levelOf = (area: (typeof AREAS)[number]) => doc?.[area.id]?.access ?? area.levels[0][0];
-	function setLevel(id: string, access: string) {
-		if (!doc) return;
-		text = `${JSON.stringify({ ...doc, [id]: Object.assign({ access }, doc[id], { access }) }, null, 2)}\n`;
-	}
-
 	async function save() {
 		busy = true;
 		errors = [];
@@ -84,10 +90,10 @@
 	}
 
 	function download() {
-		const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+		const url = URL.createObjectURL(new Blob([text], { type: formatOf(text) === 'json' ? 'application/json' : 'application/toml' }));
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = 'baseline.json';
+		a.download = `baseline.${formatOf(text)}`;
 		a.click();
 		URL.revokeObjectURL(url);
 	}
@@ -119,7 +125,7 @@
 					<fieldset disabled={!doc}>
 						<legend>{area.label}</legend>
 						{#each area.levels as [id, label] (id)}
-							<label><input type="radio" name={area.id} value={id} checked={levelOf(area) === id} onchange={() => setLevel(area.id, id)} /> {label}</label>
+							<label><input type="radio" name={area.id} value={id} checked={levelOf(area) === id} onchange={() => (text = setLevel(text, area.id, id))} /> {label}</label>
 						{/each}
 					</fieldset>
 				{/each}
@@ -134,16 +140,17 @@
 			<div class="row">
 				<button class="primary" onclick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Check & save'}</button>
 				<button onclick={download}>Download</button>
-				<label class="btn file">Open a file<input type="file" accept=".json,application/json" onchange={open} /></label>
+				<label class="btn file">Open a file<input type="file" accept=".toml,.json" onchange={open} /></label>
 				{#if data.content !== null}<button class="danger" onclick={remove}>Remove</button>{/if}
 			</div>
 			<details class="small">
 				<summary>Exceptions you can add</summary>
 				<ul>
-					<li><strong>files</strong>: <code>write</code>, <code>read</code>, <code>hide</code>, <code>protect</code> (lists of paths: inside the project, <code>~/…</code> or absolute) and <code>elsewhere</code> (<code>"none"</code> or <code>"read"</code>: files outside the project that no list mentions)</li>
+					<li><strong>Paths</strong> are <code>"none"</code>, <code>"read"</code> or <code>"read-write"</code>. They can be nested: the deepest one wins. Always put them in quotes.</li>
 					<li><strong>network</strong>: <code>allow</code>, <code>block</code> (lists of websites), <code>modelApi</code>, <code>packages</code>, <code>localPorts</code> (<code>true</code> to allow)</li>
-					<li><strong>credentials</strong>: <code>keys</code>, a list like <code>{'{ "name": "NPM_TOKEN", "access": "masked", "hosts": ["registry.npmjs.org"] }'}</code></li>
+					<li><strong>Keys</strong> are <code>"none"</code>, <code>"masked"</code> or <code>"full"</code>.</li>
 				</ul>
+				<pre class="example">{EXAMPLE}</pre>
 			</details>
 		</section>
 
@@ -191,6 +198,7 @@
 	.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 	.file:focus-within { outline: 3px solid var(--accent); }
 	.pre { white-space: pre-wrap; }
+	.example { overflow-x: auto; margin: 8px 0 0; padding: 10px; border: 2px solid var(--line); font: 0.78rem/1.5 var(--mono); }
 	.line { border-top: 2px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 	.tag.warn { background: var(--warn-bg); }
 	summary { cursor: pointer; font-weight: 700; }

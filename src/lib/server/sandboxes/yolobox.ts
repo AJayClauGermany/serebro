@@ -22,7 +22,7 @@ const AGENTS = ['claude', 'codex', 'gemini', 'opencode', 'copilot', 'pi'];
 
 function compile(spec: SandboxSpec): SandboxPlan {
 	const { options, harness, network } = spec;
-	const plan = planMounts(spec, { label: LABEL, hide: true, protect: true });
+	const plan = planMounts(spec, { label: LABEL, hide: true, protect: true, reopen: true });
 	const wayOut = !!spec.keyProxy && network.mode === 'limited' && network.allowed.length > 0;
 	const net = wayOut ? { off: false, unenforceable: [] } : onOffNetwork(spec, LABEL, true);
 	const blocks: string[] = [];

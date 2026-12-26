@@ -71,6 +71,8 @@ Keep the pre-filled entries (`~/.ssh`, `~/.aws` and the rest) unless you have a 
 2. Under **Extra readable folders**, add the inner path, for example `~/Documents/specs`.
 3. Save.
 
+You can go on like this: hide something in the inner folder, share something in that. The deepest rule decides. How far it goes depends on the sandbox: see [Folders inside folders](../reference/sandboxes.md#folders-inside-folders).
+
 ## Stop the agent changing a file in the workspace
 
 Use this for files the agent may read but must not edit: lock files, migration history, CI configuration.

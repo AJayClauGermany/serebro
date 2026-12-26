@@ -3,7 +3,8 @@
 //
 // There, nothing on this machine is visible unless it is mounted. So a hidden path only needs
 // work when it sits inside a folder that is shared, and the more specific rule wins: a project
-// inside a hidden folder is still shared, because you asked for it by name.
+// inside a hidden folder is still shared, because you asked for it by name. That goes on as deep
+// as the rules do: every mount goes on top of the one around it.
 
 import path from 'node:path';
 import type { AccessEntry } from '#lib/types.ts';
@@ -22,6 +23,8 @@ export interface MountSupport {
 	hide: boolean;
 	/** Can make a path read-only inside a shared folder. */
 	protect: boolean;
+	/** Can make a folder writable again inside such a read-only path. */
+	reopen?: boolean;
 }
 
 export interface MountPlan {
@@ -53,7 +56,10 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 	const share = (kind: 'rw' | 'ro', p: string) => {
 		if (!shared.some((m) => m.path === p)) shared.push({ kind, path: p });
 	};
-	const holder = (p: string, kind?: 'rw') => shared.find((m) => (!kind || m.kind === kind) && isInside(p, m.path));
+	/** The innermost shared folder a path is in. */
+	const holder = (p: string) =>
+		shared.filter((m) => isInside(p, m.path)).reduce<Mount | undefined>((a, b) => (a && a.path.length >= b.path.length ? a : b), undefined);
+	const writable = (p: string) => (holder(p)?.kind === 'rw' ? holder(p) : undefined);
 	const drop = (e: AccessEntry, why: string) => {
 		plan.dropped.push(e.value);
 		plan.warnings.push(`${e.value} ${why}`);
@@ -100,7 +106,7 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 			continue;
 		}
 		const parent = holder(p);
-		if (!parent) continue; // Not shared, so not there.
+		if (!parent || denied.some((d) => d.path !== p && isInside(p, d.path) && isInside(d.path, parent.path))) continue; // Not shared, so not there.
 		const kind = spec.stat(p);
 		if (kind === null) {
 			plan.mustBeMissing.push(p);
@@ -117,7 +123,8 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 	for (const e of spec.files.denyWrite) {
 		const p = spec.resolve(e.value);
 		const at = spec.locate(e.value);
-		const child = shared.find((m) => m.kind === 'rw' && isInside(m.path, p));
+		// The more specific rule wins, except for what Serebro protects itself.
+		const child = shared.find((m) => m.kind === 'rw' && (m.path === p || ((e.source === 'runtime' || !support.reopen) && isInside(m.path, p))));
 		if (child) {
 			plan.unenforceable.push(
 				child.path === p
@@ -126,12 +133,12 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 			);
 			continue;
 		}
-		if (at !== p && holder(at, 'rw')) {
+		if (at !== p && writable(at)) {
 			plan.unenforceable.push(`${nameOf(e)} cannot be made read-only: it is a link, and the agent could replace the link itself. Protect ${p} instead.`);
 			continue;
 		}
-		const parent = holder(p, 'rw');
-		if (!parent || hidden.some((m) => isInside(p, m.path))) continue; // Nothing to write there.
+		const parent = writable(p);
+		if (!parent || hidden.some((m) => isInside(p, m.path) && isInside(m.path, parent.path))) continue; // Nothing to write there.
 		if (spec.stat(p) === null) {
 			if (e.source === 'default') {
 				plan.mustBeMissing.push(p);
@@ -150,8 +157,8 @@ export function planMounts(spec: SandboxSpec, support: MountSupport): MountPlan 
 
 	// Git runs these on your machine, outside the sandbox, the next time you commit.
 	const hooks = path.join(spec.workspace, '.git', 'hooks');
-	if (support.protect && spec.stat(hooks) === 'dir' && spec.resolve(hooks) === hooks && holder(hooks, 'rw')) {
-		if (![...locked, ...hidden].some((m) => isInside(hooks, m.path))) {
+	if (support.protect && spec.stat(hooks) === 'dir' && spec.resolve(hooks) === hooks && writable(hooks)) {
+		if (![...locked, ...hidden].some((m) => isInside(hooks, m.path) && isInside(m.path, writable(hooks)!.path))) {
 			locked.push({ kind: 'ro', path: hooks });
 			plan.denyWrite.push({ value: hooks, source: 'runtime', note: 'Git hooks: they would run on your machine, outside the sandbox' });
 		}

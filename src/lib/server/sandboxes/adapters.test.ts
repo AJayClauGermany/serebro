@@ -76,12 +76,20 @@ describe('fence', () => {
 		expect(compile('fence', { network: { allowedDomains: ['*'] } }).report.blocked).toMatch(/cannot use the website/);
 	});
 
-	it('keeps the folder around a protected path in place', () => {
+	it('refuses what a later mount would undo', () => {
+		// Fence mounts --expose-host-path-rw last, so nothing holds inside a folder that needs it.
 		fs.writeFileSync(path.join(ws, 'private', 'keep.txt'), 'x');
-		const run = compile('fence', { filesystem: { denyWrite: ['private/keep.txt'] } }).plan.launch.run;
-		const at = (flag: string, p: string) => run.indexOf(`${flag} '${path.join(ws, p)}'`);
-		expect(at('--expose-host-path-rw', 'private')).toBeGreaterThan(-1);
-		expect(at('--expose-host-path', 'private/keep.txt')).toBeGreaterThan(at('--expose-host-path-rw', 'private'));
+		expect(compile('fence', { filesystem: { denyWrite: ['private/keep.txt'] } }).report.blocked).toMatch(/cannot be protected for good/);
+		const inHidden = { readWrite: [path.join(ws, 'private', 'open')], denyRead: ['private'] };
+		fs.writeFileSync(path.join(ws, 'private', 'open', 'a.txt'), 'x');
+		expect(compile('fence', { filesystem: { ...inHidden, denyWrite: ['private/open/a.txt'] } }).report.blocked).toMatch(/can only share as a whole/);
+	});
+
+	it('puts a writable folder back on top of a read-only one', () => {
+		const c = compile('fence', { filesystem: { denyWrite: ['private'], readWrite: ['private/open'] } });
+		expect(c.report.blocked ?? '').not.toMatch(/open is inside it/);
+		expect(c.plan.launch.run).toContain(`--expose-host-path-rw '${path.join(ws, 'private', 'open')}'`);
+		expect(compile('fence', { filesystem: { denyWrite: ['private'], readWrite: ['private/open'] } }, {}, 'darwin').report.blocked).toMatch(/open is inside it/);
 	});
 
 	it('reads its own settings back', () => {
@@ -152,6 +160,47 @@ describe('every sandbox', () => {
 			expect(compile(s.id).report.hash).toBe(compile(s.id).report.hash);
 		});
 	}
+});
+
+describe('a folder in a folder in a folder', () => {
+	const at = () => path.join(ws, 'private');
+	const mounts = (filesystem: Over['filesystem']) => {
+		const c = compile('docker', { ...open, filesystem });
+		const list = (c.plan.settings as { arguments: string[] }).arguments.map(String).filter((a) => a.includes(at()));
+		const where = (a: string) => /^\/([^,:]+)/.exec(a.slice(a.lastIndexOf(at()) + at().length))?.[1] ?? '.';
+		return { blocked: c.report.blocked, list: list.map((a) => `${a.includes('tmpfs') ? 'none' : a.includes('readonly') ? 'read' : 'write'} ${where(a)}`) };
+	};
+	it('is mounted outermost first in Docker', () => {
+		fs.writeFileSync(path.join(ws, 'private', 'open', 'a.txt'), 'x');
+		// writable > read-only > writable > read-only
+		expect(mounts({ denyWrite: ['private', 'private/open/a.txt'], readWrite: ['private/open'] })).toEqual({ blocked: null, list: ['read .', 'write open', 'read open/a.txt'] });
+		// writable > hidden > writable > read-only: the last one used to be left out.
+		expect(mounts({ denyRead: ['private'], denyWrite: ['private/open/a.txt'], readWrite: ['private/open'] })).toEqual({ blocked: null, list: ['none .', 'write open', 'read open/a.txt'] });
+	});
+	it('is refused where only whole folders can be shared', () => {
+		expect(compile('sbx', { ...open, filesystem: { denyWrite: ['private'], readWrite: ['private/open'] } }).report.blocked).toMatch(/cannot be read-only/);
+	});
+	it('is hidden and given back by sandbox-runtime on Linux', () => {
+		const fsOf = (over: Over['filesystem'], platform?: NodeJS.Platform) => {
+			const c = compile('srt', { filesystem: { reads: 'listed', ...over } }, {}, platform);
+			return { ...(c.plan.settings as { filesystem: Record<'denyRead' | 'allowRead' | 'denyWrite', unknown[]> }).filesystem, dropped: c.plan.dropped, warnings: c.report.warnings };
+		};
+		const nested = { denyWrite: ['private', '.env'], readWrite: ['private/open'] };
+		const linux = fsOf(nested);
+		expect(linux.denyRead).toEqual(expect.arrayContaining(['private', 'private/open']));
+		expect(linux.allowRead).toContain('private');
+		expect(linux.denyWrite).not.toContain('private');
+		expect(linux.denyWrite).toContain('.env');
+		expect(linux.dropped).toEqual([]);
+		// Without an island nothing is different.
+		expect(fsOf({ denyWrite: ['private'] }).denyWrite).toContain('private');
+		// macOS cannot, and says so.
+		const mac = fsOf(nested, 'darwin');
+		expect(mac.denyWrite).toContain('private');
+		expect(mac.dropped).toEqual(['private/open']);
+		expect(mac.warnings.join()).toMatch(/private\/open is in a folder that is read-only, and on macOS/);
+		expect(fsOf({ denyRead: ['private'], allowRead: ['private/open'] }, 'darwin').dropped).toEqual(['private/open']);
+	});
 });
 
 describe('sandbox-runtime', () => {

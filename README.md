@@ -37,7 +37,7 @@ You need Node.js 20 or newer and at least one sandbox. The **Sandboxes** and **A
 |---|---|---|---|---|---|---|---|---|
 | sandbox-runtime (srt) | On this machine | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Run |
 | nono | On this machine | macOS | – | ✔ | ✔ | with a manager | ✔ | Run |
-| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ | ✔ | ✔ | with a manager | ✔ | Run |
+| Fence | On this machine | ✔ (Linux: not deep inside) | ✔ (Linux: not deep inside) | ✔ | ✔ | with a manager | ✔ | Run |
 | Agent Safehouse | On this machine (macOS) | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Docs |
 | Docker | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run |
 | Podman | Container | ✔ | ✔ | ✔ | with a manager | with a manager | ✔ | Run, as root |
@@ -57,7 +57,7 @@ All of them can limit where the agent writes. "Hide" and "protect" are about a p
 
 **A rule is never dropped quietly.** If the sandbox you pick cannot enforce one, the environment does not start, the reason is shown, and the form marks the sandboxes that can. A sandbox picked by name is never swapped for another one. **Automatic** uses srt, or nono where srt cannot run, and never anything else.
 
-**Baseline:** one file, `.serebro/baseline.json`, says how much an agent may do with files, network and keys, for any agent and any sandbox. What it does not mention is closed. New environments start from it, existing ones are compared with it, and the **Baseline** page shows which sandboxes can enforce it. It holds no key values, so a team can share it. [More](docs/how-to/share-a-baseline.md)
+**Baseline:** one TOML file, `.serebro/baseline.toml`, says how much an agent may do with files, network and keys, for any agent and any sandbox. What it does not mention is closed. Folders can be nested: allow one, close a part of it, and open something in there again. New environments start from it, existing ones are compared with it, and the **Baseline** page shows which sandboxes can enforce it. It holds no key values, so a team can share it. [More](docs/how-to/share-a-baseline.md)
 
 **Import:** the form can read an existing srt, nono, Fence, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
 
@@ -186,7 +186,7 @@ This uses Effect's `effect/observability` module, which is still marked unstable
 Everything is stored in `./.serebro` (change it with `SEREBRO_DATA_DIR`):
 
 - `environments.json`: environment configs, with no secrets
-- `baseline.json`: the shared starting rules, if you have any, with no secrets
+- `baseline.toml` (or `.json`): the shared starting rules, if you have any, with no secrets
 - `secrets.json`: credential values (file mode 0600). They are never sent to the browser, and the sandbox cannot read this folder.
 - `sessions.json`, `messages/`: chats
 - `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600). Keys that Varlock or fnox masks are in `key-…` files instead
@@ -222,4 +222,5 @@ pnpm build    # production build (adapter-node) → node build
 pnpm check          # type-check
 pnpm check:effect   # Effect-specific diagnostics
 pnpm test           # unit tests (vitest + @effect/vitest)
+SEREBRO_LIVE=srt,docker pnpm test nesting.live   # nested file rules, tried in real sandboxes
 ```

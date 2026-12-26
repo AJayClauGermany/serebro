@@ -9,7 +9,7 @@ import { serverConfig } from '../config.ts';
 import { validatePolicy } from '../policy-file.ts';
 import type { SandboxPlan, SandboxPlugin, SandboxSpec } from '../plugins/api.ts';
 import { line, q } from '../shell.ts';
-import { isInside } from './mounts.ts';
+import { isInside, looksLikeFile } from './mounts.ts';
 import { bwrapRefusal } from './bwrap.ts';
 import { tool, unsupported } from './checks.ts';
 import { gitSettings, readNeeds, systemFolders } from './needs.ts';
@@ -39,6 +39,38 @@ function listedReads(spec: SandboxSpec): AccessEntry[] {
 }
 
 const SETTINGS_FILE = 'srt-settings.json';
+
+/**
+ * Folders the agent may write inside ones it may only read. sandbox-runtime has no "the more
+ * specific rule wins" for these: what is read-only, or shown again, covers everything in it.
+ *
+ * On Linux it does undo a hidden folder level by level, outermost first. So there both the
+ * read-only folder and the writable one in it are hidden and at once given back, each with its
+ * own access. (Tried for every nesting up to four deep: nesting.live.test.ts.)
+ *
+ * On macOS the later rule wins, and sandbox-runtime writes the denials last.
+ */
+function nested(spec: SandboxSpec) {
+	const at = (list: AccessEntry[]) => list.map((e) => ({ e, value: e.value, path: spec.resolve(e.value) }));
+	const [writes, reads, hidden, locked] = [at(spec.files.readWrite), at(spec.files.allowRead), at(spec.files.denyRead), at(spec.files.denyWrite)];
+	const within = (p: string, list: Array<{ path: string }>) => list.some((o) => o.path !== p && isInside(p, o.path));
+	const values = (list: Array<{ value: string }>) => list.map((x) => x.value);
+	const lost: Array<{ value: string; why: string }> = [];
+	if (spec.platform === 'linux') {
+		const inside = writes.filter((w) => within(w.path, [...reads, ...locked]));
+		// Only a folder can be given back. The agent's own ones are made before the start.
+		const islands = inside.filter((w) => spec.stat(w.path) === 'dir' || (spec.stat(w.path) === null && w.e.source === 'agent' && !looksLikeFile(w.path)));
+		for (const w of inside) if (!islands.includes(w)) lost.push({ value: w.value, why: 'is in a folder that is read-only, and sandbox-runtime can only make existing folders writable in there' });
+		const around = locked.filter((l) => l.e.source !== 'runtime' && islands.some((i) => within(i.path, [l])));
+		return { hide: [...values(around), ...values(islands)], show: values(around), unlock: new Set(values(around)), lost };
+	}
+	const shown = [...reads, ...(spec.files.reads === 'listed' ? writes : [])];
+	for (const w of writes) if (within(w.path, locked)) lost.push({ value: w.value, why: 'is in a folder that is read-only, and on macOS sandbox-runtime protects that as a whole' });
+	for (const s of [...reads, ...writes])
+		if (!lost.some((l) => l.value === s.value) && hidden.some((h) => h.path !== s.path && isInside(s.path, h.path) && within(h.path, shown)))
+			lost.push({ value: s.value, why: 'is in a hidden folder that is itself in a shared one, and on macOS sandbox-runtime hides that as a whole' });
+	return { hide: [], show: [], unlock: new Set<string>(), lost };
+}
 
 type FsEntry = string | { path: string; literal: true };
 export const entryPath = (e: unknown) => (typeof e === 'string' ? e : ((e as { path?: string })?.path ?? ''));
@@ -70,9 +102,11 @@ function compile(spec: SandboxSpec): SandboxPlan {
 
 	const listed = spec.files.reads === 'listed';
 	const readOnly = listed ? listedReads(spec) : [];
+	const nest = fromFile ? null : nested(spec);
 	const allowRead = [
 		...paths(spec.files.allowRead),
 		...paths(readOnly),
+		...(nest?.show ?? []),
 		// Seatbelt does not let a writable path be read when a folder around it is hidden. bubblewrap does.
 		...(listed && spec.platform === 'darwin' ? paths(spec.files.readWrite) : []),
 		...(spec.keyProxy && !listed ? [spec.keyProxy.certDir] : [])
@@ -91,10 +125,10 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		},
 		filesystem: {
 			...fsIn,
-			denyRead: keepOrAdd(fsIn.denyRead, [...(listed ? ['/'] : []), ...paths(spec.files.denyRead)]),
+			denyRead: keepOrAdd(fsIn.denyRead, [...(listed ? ['/'] : []), ...paths(spec.files.denyRead), ...(nest?.hide ?? [])]),
 			allowRead: keepOrAdd(fsIn.allowRead, allowRead),
 			allowWrite: keepOrAdd(fsIn.allowWrite, paths(spec.files.readWrite)),
-			denyWrite: keepOrAdd(fsIn.denyWrite, paths(spec.files.denyWrite)).map((e) =>
+			denyWrite: keepOrAdd(fsIn.denyWrite, paths(spec.files.denyWrite).filter((p) => !nest?.unlock.has(p))).map((e) =>
 				typeof e === 'string' && policyFiles.has(e) ? { path: e, literal: true as const } : e
 			)
 		},
@@ -107,10 +141,13 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		files: [{ name: SETTINGS_FILE, content: JSON.stringify(settings, null, 2) }],
 		unenforceable: [],
 		blocks,
-		warnings:
-			spec.harness.id === 'opencode' && spec.platform === 'linux'
+		warnings: [
+			...(spec.harness.id === 'opencode' && spec.platform === 'linux'
 				? ['Chatting with OpenCode in the browser needs host-to-sandbox networking, which the Linux sandbox does not provide yet. Starting it from a terminal works.']
-				: [],
+				: []),
+			...(nest?.lost ?? []).map((l) => `${l.value} ${l.why}. The agent will not have it.`)
+		],
+		dropped: (nest?.lost ?? []).map((l) => l.value),
 		readOnly,
 		filesNote: `${
 			listed ? 'Everything else on this machine is hidden.' : 'Everything else on this machine is read-only, except the paths listed under "Cannot read".'

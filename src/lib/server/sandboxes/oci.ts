@@ -48,7 +48,7 @@ function compile(engine: Engine, spec: SandboxSpec): SandboxPlan {
 	const online = spec.network.mode !== 'none' && (spec.network.mode === 'open' || spec.network.allowed.length > 0);
 	const wayOut = !!spec.keyProxy && online && bin !== 'container';
 	const net = wayOut ? { off: false, unenforceable: [] } : onOffNetwork(spec, label, bin !== 'container');
-	const plan = planMounts(spec, { label, hide: true, protect: true });
+	const plan = planMounts(spec, { label, hide: true, protect: true, reopen: true });
 	const { image, dockerfile, block } = chooseImage(spec);
 	const blocks = block ? [block] : [];
 	const warnings = [...plan.warnings];

@@ -4,8 +4,9 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { applyPatch } from '#lib/patch.ts';
-import type { Baseline, Difference } from '#lib/types.ts';
-import { BASELINE_FILE, baselineFrom, compareWithBaseline, formatBaseline, LOCKED_DOWN, newEnvironmentStart, parseBaseline, readBaseline, removeBaseline, sandboxesFor, startFrom, writeBaseline } from './baseline.ts';
+import { setLevel } from '#lib/baseline-text.ts';
+import type { Baseline, Difference, FileAccess } from '#lib/types.ts';
+import { BASELINE_FILE, BASELINE_JSON, baselineFrom, compareWithBaseline, formatBaseline, LOCKED_DOWN, newEnvironmentStart, parseBaseline, readBaseline, removeBaseline, sandboxesFor, startFrom, writeBaseline } from './baseline.ts';
 import { compilePolicy } from './policy.ts';
 import { getSandbox } from './sandbox-backends.ts';
 import type { StoredEnvironment } from './schemas.ts';
@@ -50,6 +51,7 @@ const base = (over: { files?: Partial<Baseline['files']>; network?: Partial<Base
 	network: { ...LOCKED_DOWN.network, ...over.network },
 	credentials: { ...LOCKED_DOWN.credentials, ...over.credentials }
 });
+const paths = (o: Record<string, FileAccess>) => Object.entries(o).map(([path, access]) => ({ path, access }));
 const compare = (e: StoredEnvironment, b: Baseline) => compareWithBaseline(e, compiled(e), b);
 const looser = (e: StoredEnvironment, b: Baseline) => compare(e, b).filter((d) => d.kind === 'looser');
 const about = (list: Difference[], id: string) => list.find((d) => d.id.startsWith(`base:${id}`));
@@ -62,6 +64,7 @@ const made = (b: Baseline, over: Over = {}) => {
 describe('the file', () => {
 	it.effect('locks down whatever it does not say', () =>
 		Effect.gen(function* () {
+			expect(yield* parseBaseline('version = 1')).toEqual(LOCKED_DOWN);
 			expect(yield* parseBaseline('{"version":1}')).toEqual(LOCKED_DOWN);
 			const some = yield* parseBaseline('{"version":1,"files":{"access":"read"}}');
 			expect(some.files).toMatchObject({ access: 'read', elsewhere: 'none' });
@@ -72,8 +75,8 @@ describe('the file', () => {
 
 	it.effect('refuses a misspelled rule instead of ignoring it', () =>
 		Effect.gen(function* () {
-			const e = yield* Effect.flip(parseBaseline('{"version":1,"files":{"hdie":["secrets"]},"network":{"block":["https://x.com"]}}'));
-			expect(e.issues).toEqual(['files.hdie: there is no such setting', expect.stringMatching(/^network\.block\.0: "https:\/\/x\.com" is not a host name/)]);
+			const e = yield* Effect.flip(parseBaseline('version = 1\n[files]\nelsewere = "none"\n[network]\nblock = ["https://x.com"]'));
+			expect(e.issues).toEqual(['files.elsewere: there is no such setting', expect.stringMatching(/^network\.block\.0: "https:\/\/x\.com" is not a host name/)]);
 		})
 	);
 
@@ -83,19 +86,76 @@ describe('the file', () => {
 			expect(e.issues?.join('\n')).toMatch(message);
 		});
 	it.effect('needs a version it knows', () => rejects({ version: 2 }, /version: must be 1/));
-	it.effect('refuses a path that leaves the project', () => rejects({ version: 1, files: { write: ['../other'] } }, /must not have \.\./));
-	it.effect('has no place for the value of a key', () => rejects({ version: 1, credentials: { keys: [{ name: 'A', access: 'full', value: 'sk-1' }] } }, /value: there is no such setting/));
-	it.effect('refuses a key that is listed twice', () => rejects({ version: 1, credentials: { keys: [{ name: 'A', access: 'full' }, { name: 'A', access: 'masked' }] } }, /A is listed twice/));
-	it.effect('says so when it is not JSON', () =>
+	it.effect('refuses a path that leaves the project', () => rejects({ version: 1, files: { paths: { '../other': 'read-write' } } }, /must not have \.\./));
+	it.effect('has no place for the value of a key', () => rejects({ version: 1, credentials: { keys: { A: { access: 'full', value: 'sk-1' } } } }, /value: there is no such setting/));
+	it.effect('refuses a name that is not a variable', () => rejects({ version: 1, credentials: { keys: { 'A-B': 'full' } } }, /"A-B" is not a valid/));
+	for (const [what, files, message] of [
+		['a level it does not know', { a: 'write' }, /"a" must be "none"/],
+		['the project folder itself', { './': 'read' }, /Set files\.access/],
+		['the whole machine', { '/': 'read' }, /Set files\.elsewhere/],
+		['a wildcard', { '*.pem': 'none' }, /wildcard/],
+		['a full path inside a folder', { '~/a': { '~/b': 'none' } }, /only the part after/],
+		['one path written in two ways', { 'a/b': 'none', a: { b: 'read' } }, /"a\/b" is set twice/]
+	] as const)
+		it.effect(`refuses ${what}`, () => rejects({ version: 1, files: { paths: files } }, message));
+
+	it.effect('reads folders in folders, written in any of three ways', () =>
+		Effect.gen(function* () {
+			const want = paths({ '~/work': 'read', '~/work/clients': 'none', '~/work/clients/acme': 'read-write' });
+			for (const text of [
+				'[files.paths]\n"~/work" = "read"\n"~/work/clients" = "none"\n"~/work/clients/acme" = "read-write"',
+				'[files.paths."~/work"]\n"." = "read"\n[files.paths."~/work".clients]\n"." = "none"\nacme = "read-write"',
+				'[files.paths]\n"~/work" = { "." = "read", clients = { "." = "none", acme = "read-write" } }'
+			])
+				expect((yield* parseBaseline(`version = 1\n${text}`)).files.paths).toEqual(want);
+		})
+	);
+
+	it.effect('does not take the dot in a file name for a folder', () =>
+		Effect.gen(function* () {
+			for (const [text, line] of [
+				['[files.paths]\npackage.json = "none" # x', 3],
+				['[files.paths.src]\n"a".key = "none"', 3],
+				['[files]\npaths.package.json = "none"', 3],
+				['[files.paths]\nsrc = { a.key = "none" }', 3]
+			] as const) {
+				const e = yield* Effect.flip(parseBaseline(`version = 1\n${text}`));
+				expect(e.issues?.[0]).toContain(`Line ${line}: put quotes`);
+			}
+			expect((yield* parseBaseline('version = 1\n[files.paths]\n"package.json" = "none"\n[files.paths.src.generated]\n"." = "read"')).files.paths).toHaveLength(2);
+		})
+	);
+
+	it.effect('takes the short way to write a key', () =>
+		Effect.gen(function* () {
+			const { credentials } = yield* parseBaseline('version = 1\n[credentials.keys]\nA = "full"\nB = { access = "masked", hosts = ["b.com"] }');
+			expect(credentials.keys).toEqual([{ name: 'A', access: 'full', hosts: [] }, { name: 'B', access: 'masked', hosts: ['b.com'] }]);
+		})
+	);
+
+	it.effect('changes a level and leaves the rest of the text alone', () =>
+		Effect.gen(function* () {
+			const text = '# ours\nversion = 1\n\n[files.paths] # some\n".env" = "read" # keep\n';
+			let next = text;
+			for (const [area, access] of [['files', 'read'], ['network', 'on'], ['files', 'read-write'], ['credentials', 'masked']]) next = setLevel(next, area, access);
+			expect(next).toContain('# ours');
+			expect(next).toContain('".env" = "read" # keep');
+			expect(yield* parseBaseline(next)).toMatchObject({ files: { access: 'read-write', paths: paths({ '.env': 'read' }) }, network: { access: 'on' }, credentials: { access: 'masked' } });
+			expect(yield* parseBaseline(setLevel('{"version":1}', 'files', 'read'))).toMatchObject({ files: { access: 'read' } });
+		})
+	);
+
+	it.effect('says so when it is not TOML or JSON', () =>
 		Effect.gen(function* () {
 			expect((yield* Effect.flip(parseBaseline('{'))).message).toMatch(/not valid JSON/);
+			expect((yield* Effect.flip(parseBaseline('version 1'))).message).toMatch(/not valid TOML/);
 		})
 	);
 
 	it.effect('reads back what it writes', () =>
 		Effect.gen(function* () {
 			const full = base({
-				files: { access: 'read', elsewhere: 'read', write: ['out'], read: ['~/notes'], hide: ['~/private'], protect: ['.env'] },
+				files: { access: 'read', elsewhere: 'read', paths: paths({ '.env': 'read', out: 'read-write', '~/notes': 'read', '~/private': 'none', '~/private/a "b"': 'read' }) },
 				network: { access: 'on', block: ['*.bad.com'], localPorts: true },
 				credentials: { access: 'masked', keys: [{ name: 'A', access: 'full', hosts: [] }, { name: 'B', access: 'masked', hosts: ['b.com'] }] }
 			});
@@ -105,7 +165,7 @@ describe('the file', () => {
 });
 
 describe('on disk', () => {
-	afterEach(() => fs.rmSync(BASELINE_FILE, { force: true }));
+	afterEach(() => [BASELINE_FILE, BASELINE_JSON].forEach((f) => fs.rmSync(f, { force: true })));
 
 	it.effect('does nothing when there is none', () =>
 		Effect.gen(function* () {
@@ -125,10 +185,24 @@ describe('on disk', () => {
 		})
 	);
 
+	it.effect('keeps one file, in the format it was written in', () =>
+		Effect.gen(function* () {
+			yield* writeBaseline('{"version":1,"name":"Json"}');
+			expect(yield* readBaseline).toMatchObject({ path: BASELINE_JSON, baseline: { name: 'Json' } });
+			yield* writeBaseline('version = 1\nname = "Toml"');
+			expect(yield* readBaseline).toMatchObject({ path: BASELINE_FILE, baseline: { name: 'Toml' } });
+			expect(fs.existsSync(BASELINE_JSON)).toBe(false);
+			// Copied there by hand. Which one counts would be a guess.
+			fs.writeFileSync(BASELINE_JSON, '{"version":1}');
+			expect(yield* readBaseline).toMatchObject({ baseline: null, error: expect.stringMatching(/There are two/) });
+			expect(yield* newEnvironmentStart).toMatchObject({ filesystem: { project: 'none' } });
+		})
+	);
+
 	it.effect('locks new environments down when the file is broken', () =>
 		Effect.gen(function* () {
 			fs.mkdirSync(path.dirname(BASELINE_FILE), { recursive: true });
-			fs.writeFileSync(BASELINE_FILE, '{"version":1,"files":{"access":"write"}}');
+			fs.writeFileSync(BASELINE_FILE, 'version = 1\n[files]\naccess = "write"');
 			const start = yield* newEnvironmentStart;
 			expect(start?.error).toMatch(/files\.access/);
 			expect(start).toMatchObject({ filesystem: { project: 'none', reads: 'listed' }, network: { mode: 'none' }, keys: 'none' });
@@ -145,15 +219,15 @@ describe('starting from it', () => {
 	});
 
 	it('hides the usual places for logins when everything else can be read', () => {
-		expect(startFrom(base({ files: { elsewhere: 'read', read: ['~/.kube'] } })).filesystem.denyRead).toEqual(expect.arrayContaining(['~/.ssh']));
-		expect(startFrom(base({ files: { elsewhere: 'read', read: ['~/.kube'] } })).filesystem.denyRead).not.toContain('~/.kube');
+		expect(startFrom(base({ files: { elsewhere: 'read', paths: paths({ '~/.kube': 'read' }) } })).filesystem.denyRead).toEqual(expect.arrayContaining(['~/.ssh']));
+		expect(startFrom(base({ files: { elsewhere: 'read', paths: paths({ '~/.kube': 'read' }) } })).filesystem.denyRead).not.toContain('~/.kube');
 	});
 
 	it('goes nowhere beyond itself', () => {
 		const list: Baseline[] = [
 			LOCKED_DOWN,
 			base(),
-			base({ files: { access: 'read', write: ['docs'], hide: ['~/private'], protect: ['.env'] }, network: { modelApi: true, packages: true, allow: ['*.acme.com'], block: ['x.acme.com'] } }),
+			base({ files: { access: 'read', paths: paths({ docs: 'read-write', '~/private': 'none', '.env': 'read' }) }, network: { modelApi: true, packages: true, allow: ['*.acme.com'], block: ['x.acme.com'] } }),
 			base({ files: { elsewhere: 'read' }, network: { allow: ['a.com'], localPorts: true }, credentials: { access: 'masked', keys: [{ name: 'A', access: 'full', hosts: [] }, { name: 'B', access: 'masked', hosts: ['a.com'] }] } })
 		];
 		for (const b of list) expect(compare(made(b), b).filter((d) => d.kind !== 'note')).toEqual([]);
@@ -162,7 +236,7 @@ describe('starting from it', () => {
 
 describe('comparing', () => {
 	it('points out each area that goes further, and offers a setting that ends it', () => {
-		const b = base({ files: { access: 'read', hide: ['~/private', '.env'], protect: ['docs'] }, network: { block: ['bad.example.com'] } });
+		const b = base({ files: { access: 'read', paths: paths({ '~/private': 'none', '.env': 'none', docs: 'read' }) }, network: { block: ['bad.example.com'] } });
 		const e = env({
 			filesystem: { project: 'read-write', reads: 'open', readWrite: ['/data'], allowRead: ['~/private/open'] },
 			network: { mode: 'limited', harnessDefaults: true, packageManagers: true, allowedDomains: ['*.example.com'], allowLocalBinding: true },
@@ -196,8 +270,19 @@ describe('comparing', () => {
 		expect(hosts([])).toBeDefined();
 	});
 
+	it('follows islands down to the last one', () => {
+		const b = base({ files: { paths: paths({ '/w': 'read', '/w/c': 'none', '/w/c/a': 'read-write', '/w/c/a/x': 'read' }) } });
+		const same = made(b);
+		expect(compare(same, b).filter((d) => d.kind !== 'note')).toEqual([]);
+		const kinds = (filesystem: Over['filesystem']) => compare(env({ filesystem: { ...same.filesystem, ...filesystem } }), b).filter((d) => d.kind !== 'note').map((d) => `${d.kind} ${d.id}`);
+		expect(kinds({ denyWrite: [] })).toEqual(['looser base:protect:/w/c/a/x']);
+		expect(kinds({ denyRead: [] })).toEqual(['looser base:hide:/w/c']);
+		expect(kinds({ readWrite: ['/w/c'], denyRead: [] })).toEqual(['looser base:write:/w/c']);
+		expect(kinds({ readWrite: [] })).toEqual(['stricter base:paths:writing /w/c/a,reading /w/c/a/x']);
+	});
+
 	it('says what is missing as well', () => {
-		const b = base({ files: { read: ['~/notes'] }, network: { allow: ['a.com'], modelApi: true }, credentials: { keys: [{ name: 'A', access: 'masked', hosts: [] }] } });
+		const b = base({ files: { paths: paths({ '~/notes': 'read' }) }, network: { allow: ['a.com'], modelApi: true }, credentials: { keys: [{ name: 'A', access: 'masked', hosts: [] }] } });
 		const list = compare(env({ filesystem: { project: 'read' } }), b);
 		expect(list.filter((d) => d.kind === 'stricter').map((d) => d.id.split(':')[1]).sort()).toEqual(['less', 'paths', 'project', 'unset']);
 		expect(list.some((d) => d.kind === 'looser')).toBe(false);
@@ -215,7 +300,7 @@ describe('comparing', () => {
 		const list = looser(e, base());
 		expect(about(list, 'write')).toMatchObject({ after: '/data', choices: [] });
 		expect(about(list, 'sites')?.after).toBe('a.com');
-		expect(baselineFrom(e, compiled(e))?.baseline).toMatchObject({ files: { access: 'read-write', write: ['/data'] }, network: { access: 'off', allow: ['a.com'], modelApi: false } });
+		expect(baselineFrom(e, compiled(e))?.baseline).toMatchObject({ files: { access: 'read-write', paths: paths({ '/data': 'read-write' }) }, network: { access: 'off', allow: ['a.com'], modelApi: false } });
 		fs.writeFileSync(file, '{');
 		expect(compare(e, base())).toMatchObject([{ kind: 'note', title: expect.stringMatching(/not valid/) }]);
 		expect(baselineFrom(e, compiled(e))).toBeNull();
@@ -233,7 +318,7 @@ describe('made from an environment', () => {
 		const { baseline, left } = baselineFrom(e, compiled(e))!;
 		expect(baseline).toMatchObject({
 			name: 'Demo',
-			files: { access: 'read-write', elsewhere: 'none', write: ['~/shared', 'docs'], hide: ['~/.ssh'], protect: ['.env'] },
+			files: { access: 'read-write', elsewhere: 'none', paths: paths({ '~/shared': 'read-write', docs: 'read-write', '~/.ssh': 'none', '.env': 'read' }) },
 			network: { access: 'off', allow: ['a.com'], modelApi: true },
 			credentials: { access: 'none', keys: [{ name: 'A', access: 'masked', hosts: ['a.com'] }] }
 		});
@@ -259,7 +344,14 @@ describe('which sandboxes can enforce it', () => {
 		expect(list.find((s) => s.id === 'srt')?.ok).toBe(true);
 	});
 	it('does not hold a missing file against a sandbox', () => {
-		expect(can(base({ files: { protect: ['conf/prod.yml'], hide: ['secrets/'] } }))).toEqual(expect.arrayContaining(['srt', 'docker']));
+		expect(can(base({ files: { paths: paths({ 'conf/prod.yml': 'read', secrets: 'none' }) } }))).toEqual(expect.arrayContaining(['srt', 'docker']));
+	});
+	it('knows how deep each one can go', () => {
+		const list = sandboxesFor(base({ files: { paths: paths({ '~/no/such/work': 'read', '~/no/such/work/c': 'none', '~/no/such/work/c/a': 'read-write' }) } }));
+		const of = (id: string) => list.find((s) => s.id === id);
+		expect(of('docker')?.ok).toBe(true);
+		if (process.platform === 'linux') expect(of('srt')?.ok).toBe(true);
+		expect(of('smolvm')).toMatchObject({ ok: false, reason: expect.stringContaining('~/no/such/work/c') });
 	});
 	it('leaves out those that cannot share the project read-only', () => {
 		const list = can(base({ files: { access: 'read' } }));

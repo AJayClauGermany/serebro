@@ -1,12 +1,18 @@
 // Fence: bubblewrap on Linux, Seatbelt on macOS, and a filtering proxy.
 // https://github.com/fencesandbox/fence
 //
-// What its settings cannot say on Linux is said with --expose-host-path. Those come last, in
-// the order given, on top of everything else (checked in internal/sandbox/linux.go):
+// On Linux it mounts one thing over another, always in this order (internal/sandbox/linux.go and
+// cmd/fence/main.go in v0.1.70):
 //
-// - Fence hides a folder as a whole. A path in it that the agent may use is put back.
-// - Fence protects a file by mounting it onto itself, which does not stop the agent from renaming
-//   the folder around it and making a new one. So those folders are mounted onto themselves too.
+//   1. writable folders, in no particular order
+//   2. what is read-only or hidden, each as a whole
+//   3. --expose-host-path
+//   4. --expose-host-path-rw
+//
+// So a path inside a hidden or read-only folder that the agent may use is put back with 3 or 4.
+// Nothing comes after 4: in a writable folder that was put back, nothing can be hidden or
+// read-only. And the agent can rename a folder in between, which takes a path out from under its
+// rule. Fence has no way to stop that, so such a rule only holds directly in the writable folder.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -121,11 +127,11 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		hidden.push(p);
 	}
 	const locked: string[] = [];
-	const denyWrite: AccessEntry[] = [];
 	const rootOf = (p: string) => writable.filter((w) => isInside(p, w.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
 	for (const { e, path: p } of at(files.denyWrite)) {
 		if (!exact(e, p, 'made read-only')) continue;
-		const inside = writable.find((w) => isInside(w.path, p));
+		// On Linux a folder inside it can be put back.
+		const inside = writable.find((w) => w.path === p || ((!linux || e.source === 'runtime') && isInside(w.path, p)));
 		if (inside) {
 			unenforceable.push(`${nameOf(e)} cannot be read-only: ${inside.path === p ? 'the agent may write the same path' : `${inside.path} is inside it and the agent may write that`}.`);
 			continue;
@@ -145,6 +151,10 @@ function compile(spec: SandboxSpec): SandboxPlan {
 			} else unenforceable.push(`${nameOf(e)} cannot be protected: it does not exist yet, and Fence can only protect paths that do. Create it first, or remove the rule.`);
 			continue;
 		}
+		if (linux && path.dirname(p) !== root) {
+			unenforceable.push(`${nameOf(e)} cannot be protected for good: the agent may replace the folder it is in (${path.dirname(p)}), and Fence cannot stop that. Protect a path directly in ${root}, or pick another sandbox.`);
+			continue;
+		}
 		locked.push(p);
 	}
 	const sockets = linux ? [...socketFolders(), ...socketFiles()] : [];
@@ -153,24 +163,19 @@ function compile(spec: SandboxSpec): SandboxPlan {
 	const flags: string[] = [];
 	const shown: string[] = [];
 	if (linux) {
-		const git = path.join(spec.workspace, '.git');
-		const guarded = ['hooks', 'config'].map((f) => path.join(git, f)).filter((p) => spec.stat(p) !== null && spec.stat(git) === 'dir' && spec.resolve(p) === p);
-		if (guarded.length) denyWrite.push(...guarded.map((value): AccessEntry => ({ value, source: 'runtime', note: 'Git settings and hooks: they can run programs on your machine, outside the sandbox' })));
-		const kept = [...new Set([...locked, ...guarded])];
-		const pins = new Set<string>();
-		for (const p of kept) for (let d = path.dirname(p); d !== rootOf(p) && isInside(d, rootOf(p) ?? d) && d !== path.dirname(d); d = path.dirname(d)) pins.add(d);
-		const covered = (p: string) => inTmp(p) || hidden.some((h) => isInside(p, h));
-		const add = (flag: string, list: Iterable<string>) => {
-			for (const p of [...list].sort((a, b) => a.length - b.length)) {
+		const covered = (p: string) => inTmp(p) || [...hidden, ...locked].some((h) => isInside(p, h));
+		const add = (flag: string, list: string[]) => {
+			for (const p of [...new Set(list)].filter(covered).sort((a, b) => a.length - b.length)) {
 				flags.push(flag, p);
 				shown.push(p);
 			}
 		};
-		add('--expose-host-path-rw', [...new Set([...writable.map((w) => w.path).filter(covered), ...pins])]);
-		add('--expose-host-path', [
-			...new Set([...readable.map((r) => r.path), ...needs.map((n) => spec.resolve(n.value)), ...(certs ? [certs] : [])].filter(covered)),
-			...kept.filter((p) => pins.has(path.dirname(p)) || covered(p))
-		]);
+		add('--expose-host-path', [...readable.map((r) => r.path), ...needs.map((n) => spec.resolve(n.value)), ...(certs ? [certs] : [])]);
+		add('--expose-host-path-rw', writable.map((w) => w.path));
+		for (const l of locked) {
+			const over = writable.find((w) => shown.includes(w.path) && isInside(l, w.path));
+			if (over) unenforceable.push(`"${l}" cannot be read-only: it is inside ${over.path}, which Fence can only share as a whole because it is in ${inTmp(over.path) ? '/tmp' : 'a hidden or read-only folder'}.`);
+		}
 		for (const h of hidden) {
 			const over = shown.find((p) => isInside(h, p));
 			if (over) unenforceable.push(`"${h}" cannot be hidden: it is inside ${over}, which Fence has to show again because of another rule.`);
@@ -234,12 +239,11 @@ END_OF_SETTINGS
 		warnings,
 		dropped,
 		readOnly: needs,
-		denyWrite,
 		filesNote: `${
 			listed
 				? 'Apart from system folders and the usual places for programs (such as ~/.local/bin and ~/.nvm), everything else on this machine is hidden.'
 				: `Everything else on this machine is read-only, except the paths listed under "Cannot read"${sockets.length ? ' and the sockets of system services (/run)' : ''}.`
-		} Writes anywhere else are blocked. Shell startup files and Git hooks are always protected.${linux ? ' /tmp is empty and private.' : ''}`,
+		} Writes anywhere else are blocked. ${linux ? 'Shell startup files and Git hooks cannot be changed in place, but the agent could replace the whole .git folder. /tmp is empty and private.' : 'Shell startup files and Git hooks are always protected.'}`,
 		networkNote: 'All other network destinations are blocked. Traffic goes through a filtering proxy.',
 		createDirs: writable.filter(({ e, path: p }) => e.source === 'agent' && !looksLikeFile(p)).map((w) => w.path),
 		exec: `${launcher} -c`,
@@ -313,7 +317,7 @@ export const fence: SandboxPlugin = {
 		write: { support: 'yes' },
 		reads: { support: 'yes', note: 'Off unless you ask for it. Folders with programs, such as ~/.local/bin and ~/.nvm, stay readable.' },
 		hide: { support: 'partial', note: 'On Linux not deep inside a folder the agent may write' },
-		protect: { support: 'yes', note: 'On Linux, paths that exist when it starts' },
+		protect: { support: 'yes', note: 'On Linux, only paths directly in a folder the agent may write, that exist when it starts' },
 		offline: { support: 'yes' },
 		domains: { support: 'yes' },
 		masking: { support: 'no', note: 'Only with a credential manager' },

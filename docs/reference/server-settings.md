@@ -56,7 +56,7 @@ Everything is in the data folder. The **System** box on the home page shows its 
 | Path | Contents |
 |---|---|
 | `environments.json` | Environment settings. No key values. |
-| `baseline.json` | Your [baseline](baseline-file.md), if you have one. No key values. |
+| `baseline.toml` | Your [baseline](baseline-file.md), if you have one. `baseline.json` if you wrote it in JSON. No key values. |
 | `secrets.json` | Key values. Readable only by your user account. |
 | `sessions.json` | The list of chats. |
 | `messages/` | Chat transcripts. |
