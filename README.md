@@ -57,6 +57,8 @@ All of them can limit where the agent writes. "Hide" and "protect" are about a p
 
 **A rule is never dropped quietly.** If the sandbox you pick cannot enforce one, the environment does not start, the reason is shown, and the form marks the sandboxes that can. A sandbox picked by name is never swapped for another one. **Automatic** uses srt, or nono where srt cannot run, and never anything else.
 
+**Baseline:** one file, `.serebro/baseline.json`, says how much an agent may do with files, network and keys, for any agent and any sandbox. What it does not mention is closed. New environments start from it, existing ones are compared with it, and the **Baseline** page shows which sandboxes can enforce it. It holds no key values, so a team can share it. [More](docs/how-to/share-a-baseline.md)
+
 **Import:** the form can read an existing srt, nono, Fence, microsandbox, brig, OpenShell or Vercel config. It lists every setting it could not take over.
 
 **Switch:** the environment page moves an environment to another sandbox or agent and lists what will be different first: rules the new one cannot enforce, defaults that are not the same (srt lets the agent read files you did not list, the others hide them), and keys the old agent leaves behind. Each decision has a button, and the rules can be copied in the new sandbox's own format. [More](docs/how-to/switch-agent-or-sandbox.md)
@@ -87,7 +89,7 @@ Plugins are loaded when Serebro starts. One that fails to load is reported on th
 
 | Area | Default | You can change |
 |---|---|---|
-| **Files: write** | Blocked everywhere except the workspace, the agent's own config folder (for example `~/.claude`) and a private temp folder | Add writable folders, protect files such as `.env` |
+| **Files: write** | Blocked everywhere except the workspace, the agent's own config folder (for example `~/.claude`) and a private temp folder | Share the project read-only or not at all, add writable folders, protect files such as `.env` |
 | **Files: read** | Whatever the sandbox does. srt: allowed, except for folders that usually hold logins (`~/.ssh`, `~/.aws`, `~/.gnupg`, …) and Serebro's own data folder | Hide every file you do not list, hide more paths, re-allow sub-paths |
 | **Network** | Blocked except the agent's model API | Add domains, package registries, local ports, block lists. Or allow any website, or turn the network off |
 | **Credentials** | The agent gets **no** environment variables from your machine | Add keys as **direct** (agent can read them) or **masked** (agent sees a placeholder, and the real value is only sent to the hosts you list) |
@@ -184,6 +186,7 @@ This uses Effect's `effect/observability` module, which is still marked unstable
 Everything is stored in `./.serebro` (change it with `SEREBRO_DATA_DIR`):
 
 - `environments.json`: environment configs, with no secrets
+- `baseline.json`: the shared starting rules, if you have any, with no secrets
 - `secrets.json`: credential values (file mode 0600). They are never sent to the browser, and the sandbox cannot read this folder.
 - `sessions.json`, `messages/`: chats
 - `sandboxes/<id>/`: generated sandbox config, `launch.sh`, and `env.sh` with the keys for it (file mode 0600). Keys that Varlock or fnox masks are in `key-…` files instead

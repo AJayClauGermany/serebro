@@ -37,6 +37,8 @@ cp examples/plugins/my-tools.mjs .serebro/plugins/
 
 If the sandbox can hide files that no rule mentions, say so with `capabilities.reads` and follow `spec.files.reads`.
 
+If it can share the project folder without letting the agent change it, set `readOnlyProject: true`. The project is then in `spec.files.allowRead` and not in `spec.files.readWrite`. Without this, Serebro does not start an environment whose project is read-only.
+
 To let it work with a credential manager, set `keyProxy` and follow `spec.keyProxy`:
 
 - `'own-filter'` if it has a filtering proxy of its own that can pass allowed traffic on to another proxy.

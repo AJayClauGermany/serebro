@@ -31,6 +31,7 @@ Set up an environment:
 
 Set the rules:
 
+- [Share one set of rules with a baseline](how-to/share-a-baseline.md): start every environment from the same file, and send it to others.
 - [Give the agent network access](how-to/allow-network-access.md): package installs, extra websites, dev servers.
 - [Control which files the agent can use](how-to/control-file-access.md): share more folders, hide folders, protect files.
 - [Give the agent API keys](how-to/manage-credentials.md): add, replace and mask keys, or look them up in a vault.
@@ -47,6 +48,7 @@ Work with agents:
 ## Reference
 
 - [Environment settings](reference/environment-settings.md): every field on the environment form.
+- [The baseline file](reference/baseline-file.md): every setting in the shared rules file.
 - [The access panel and sandbox checks](reference/access-panel.md): what each label, tag and check means.
 - [Supported agents](reference/agents.md): install commands, keys, domains and settings files for each agent.
 - [Sandboxes compared](reference/sandboxes.md): what each sandbox can enforce, and how far each has been tested.

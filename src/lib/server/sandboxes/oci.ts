@@ -214,6 +214,7 @@ export const docker: SandboxPlugin = {
 		...LIMIT_OPTIONS
 	],
 	quirks,
+	readOnlyProject: true,
 	settingsLabel: 'docker run arguments',
 	verified: 'run',
 	checks(platform): SystemCheck[] {
@@ -238,6 +239,7 @@ export const podman: SandboxPlugin = {
 	keyProxy: 'only-way-out',
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'On SELinux machines its label separation is turned off for this container, because relabelling your home folder would break other programs.'],
+	readOnlyProject: true,
 	settingsLabel: 'podman run arguments',
 	verified: 'run',
 	checks(platform) {
@@ -265,6 +267,7 @@ export const appleContainer: SandboxPlugin = {
 	traits: TRAITS_OF_A_CONTAINER,
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'Needs a Mac with Apple silicon and macOS 26.'],
+	readOnlyProject: true,
 	settingsLabel: 'container run arguments',
 	verified: 'docs',
 	checks(platform) {

@@ -26,8 +26,9 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 
 - **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
 - **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
-
 - **With a manager**: the sandbox cannot do it alone, but can when paired with [Varlock or fnox](#credential-managers).
+
+Every sandbox can leave the project folder out completely (**Not shared**). All can share it **Read only** too, except Docker Sandboxes, brig and asb. With OpenShell and Vercel Sandbox the project is a copy, so your own files never change either way.
 
 ## What they do where no rule says anything
 

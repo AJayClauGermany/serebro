@@ -4,7 +4,7 @@ import { describeSandbox, getSandbox } from './sandbox-backends.ts';
 import type { StoredEnvironment } from './schemas.ts';
 import { systemStatus } from './system.ts';
 
-/** What the form needs. An environment whose agent or sandbox came from a plugin that is gone can still be edited. */
+/** What the form needs, apart from the baseline. An environment whose agent or sandbox came from a plugin that is gone can still be edited. */
 export function formData(env?: StoredEnvironment) {
 	const system = systemStatus();
 	const lostAgent = env && !system.harnesses.some((h) => h.id === env.harness);

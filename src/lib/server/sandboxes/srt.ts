@@ -207,6 +207,7 @@ export const srt: SandboxPlugin = {
 		'The network always needs a list of domains. It cannot be opened completely.',
 		'Already have a .srt-settings.json? Serebro can use it as it is (see "Policy file").'
 	],
+	readOnlyProject: true,
 	settingsLabel: 'sandbox-runtime settings',
 	verified: 'run',
 	policyFiles: true,

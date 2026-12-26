@@ -52,9 +52,14 @@ export type ReadMode =
 	/** Readable, except the hidden paths. A sandbox that shows less is fine. */
 	| 'open';
 
+/** What the agent may do with a folder. */
+export type FileAccess = 'none' | 'read' | 'read-write';
+
 export interface FilesystemConfig {
+	/** The project folder. With `none` the agent starts in an empty folder of its own. */
+	project: FileAccess;
 	reads: ReadMode;
-	/** Extra host paths the agent may write (the workspace folder is always writable). */
+	/** Extra host paths the agent may write. */
 	readWrite: string[];
 	/** Paths the agent may NOT read, whatever `reads` says. */
 	denyRead: string[];
@@ -130,7 +135,7 @@ export interface PolicyCandidate {
 export interface EnvironmentView {
 	id: string;
 	name: string;
-	/** Host folder the agent works in. Always readable and writable. */
+	/** Host folder the agent works in. */
 	workspace: string;
 	harness: HarnessId;
 	model: string;
@@ -201,6 +206,8 @@ export interface AccessReport {
 		canProbe: boolean;
 	};
 	filesystem: {
+		/** What the agent may do with the project folder. */
+		project: FileAccess;
 		/** What really happens to files no rule mentions. */
 		reads: 'listed' | 'open' | 'unknown';
 		readWrite: AccessEntry[];
@@ -486,7 +493,7 @@ export interface LaunchView {
 /** Rules read from a sandbox's own config, in Serebro's terms. */
 export interface ImportedRules {
 	workspace?: string;
-	filesystem: FilesystemConfig;
+	filesystem: Omit<FilesystemConfig, 'project'>;
 	network: Pick<NetworkConfig, 'mode' | 'allowedDomains' | 'deniedDomains' | 'allowLocalBinding'>;
 	credentials: Array<{ name: string; mode: CredentialMode; injectHosts: string[] }>;
 	options: Record<string, string>;
@@ -550,4 +557,56 @@ export interface ProbeResult {
 	outcome: 'allowed' | 'blocked';
 	pass: boolean;
 	output: string;
+}
+
+// ---------- baseline ----------
+
+/** What the agent gets of a key. */
+export type KeyAccess = 'none' | 'masked' | 'full';
+
+/**
+ * The least an environment has to live up to, as a file that can be passed around: one level for
+ * each area, and exceptions. It names no agent, sandbox or project, and never holds a key.
+ */
+export interface Baseline {
+	version: 1;
+	name?: string;
+	files: {
+		/** The project folder. */
+		access: FileAccess;
+		/** Files outside the project that no list below mentions. */
+		elsewhere: 'none' | 'read';
+		write: string[];
+		read: string[];
+		hide: string[];
+		protect: string[];
+	};
+	network: {
+		access: 'off' | 'on';
+		/** Open even when the network is off. */
+		allow: string[];
+		/** Closed even when the network is on. */
+		block: string[];
+		/** Whichever sites the agent needs to reach its model. */
+		modelApi: boolean;
+		packages: boolean;
+		localPorts: boolean;
+	};
+	credentials: {
+		access: KeyAccess;
+		/** Keys that are treated differently, or that everybody needs. */
+		keys: Array<{ name: string; access: KeyAccess; hosts: string[] }>;
+	};
+}
+
+/** The baseline in Serebro's own rules, for a new environment. */
+export interface BaselineStart {
+	name?: string;
+	/** Set when the file cannot be read. The rules are then fully locked down. */
+	error?: string;
+	filesystem: FilesystemConfig;
+	network: NetworkConfig;
+	credentials: Array<{ name: string; mode: CredentialMode; injectHosts: string[] }>;
+	/** What keys get that the baseline does not name. */
+	keys: KeyAccess;
 }

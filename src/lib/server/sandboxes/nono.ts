@@ -222,6 +222,7 @@ export const nono: SandboxPlugin = {
 		'It can only grant paths that already exist.',
 		'Shared memory (/dev/shm) is not available, so Python multiprocessing locks fail.'
 	],
+	readOnlyProject: true,
 	settingsLabel: 'nono profile',
 	verified: 'run',
 	chat: true,

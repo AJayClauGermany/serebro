@@ -29,6 +29,7 @@ const PolicyFileMode = Schema.Literals(['auto', 'custom', 'off']);
 const NetworkMode = Schema.Literals(['limited', 'open', 'none']);
 const ApprovalMode = Schema.Literals(['ask', 'edits', 'auto']);
 const ReadMode = Schema.Literals(['auto', 'listed', 'open']);
+const FileAccess = Schema.Literals(['none', 'read', 'read-write']);
 const Options = Schema.Record(Schema.String, Schema.String);
 
 // ---------- stored data ----------
@@ -40,7 +41,8 @@ export const StoredCredential = Schema.Struct({
 });
 
 const FilesystemConfig = Schema.Struct({
-	// Missing in environments from before there was a choice.
+	// Both are missing in environments from before there was a choice.
+	project: withDefault(FileAccess, 'read-write'),
 	reads: withDefault(ReadMode, 'auto'),
 	readWrite: List,
 	denyRead: List,
@@ -126,7 +128,7 @@ const EnvironmentInputSchema = Schema.Struct({
 	sandboxOptions: withDefault(Options, {}),
 	approval: withDefault(ApprovalMode, 'auto'),
 	filesystem: withDefault(
-		Schema.Struct({ reads: withDefault(ReadMode, 'auto'), readWrite: InputList, denyRead: InputList, allowRead: InputList, denyWrite: InputList }),
+		Schema.Struct({ project: withDefault(FileAccess, 'read-write'), reads: withDefault(ReadMode, 'auto'), readWrite: InputList, denyRead: InputList, allowRead: InputList, denyWrite: InputList }),
 		{}
 	),
 	network: withDefault(
@@ -217,6 +219,7 @@ export const decodeEnvironmentInput = (body: unknown): Effect.Effect<Environment
 				sandboxOptions: knownOptions(findSandbox(b.sandbox), b.sandboxOptions),
 				approval: b.approval,
 				filesystem: {
+					project: b.filesystem.project,
 					reads: b.filesystem.reads,
 					readWrite: clean(b.filesystem.readWrite),
 					denyRead: clean(b.filesystem.denyRead),
@@ -282,6 +285,8 @@ export const HarnessSettingsBody = Schema.Struct({
 	/** Copy servers from another agent's settings, keys included. */
 	copyMcp: Schema.optionalKey(Schema.Struct({ from: Schema.String, names: List }))
 });
+
+export const BaselineBody = Schema.Struct({ content: Schema.String });
 
 export const PolicyWriteBody = Schema.Struct({
 	target: Schema.Literals(['project', 'global', 'custom']),

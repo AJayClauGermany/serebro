@@ -1,13 +1,13 @@
 # Environment settings
 
-Every field on the **New environment** and **Edit environment** forms, in the order they appear.
+Every field on the **New environment** and **Edit environment** forms, in the order they appear. The defaults below apply when there is no [baseline](baseline-file.md). With one, **New environment** starts from its rules instead.
 
 ## General
 
 | Field | Required | Default | Meaning |
 |---|---|---|---|
 | **Name** | Yes | none | A label for you. Shown on the home page and in chat titles. |
-| **Workspace folder** | Yes | none | The folder the agent starts in and can always read and write. Must be an absolute path or start with `~`. |
+| **Workspace folder** | Yes | none | The project folder the agent works in. What it may do there is set under [Files](#files). Must be an absolute path or start with `~`. |
 | **Coding agent** | Yes | Claude Code | Which agent runs. See [Supported agents](agents.md). Picking an agent sets the model to that agent's default and offers its usual key under Credentials. |
 | **Model** | No | Serebro's default for the agent | The model name passed to the agent. The box suggests known names and accepts any text. `default` leaves it to the agent. A few agents [ignore it](agents.md#model-names). |
 | **From a terminal, the agent should** | Yes | Never ask | When the agent stops for your approval. Browser chats always use "never ask". See [Start an agent from your terminal](../how-to/launch-from-a-terminal.md#choose-when-the-agent-asks). |
@@ -59,6 +59,7 @@ Paths are absolute or start with `~/`.
 
 | Field | Default | Meaning |
 |---|---|---|
+| **The project folder** | Read and write | **Read and write**. **Read only**: the agent can look at the files but not change them. **Not shared**: the agent starts in an empty folder of its own and cannot see the project. Not every sandbox can do **Read only**: see [Sandboxes compared](sandboxes.md#what-each-can-enforce). |
 | **Files you do not list** | Whatever the sandbox does | What happens to every file no rule mentions. **Whatever … does**: readable with sandbox-runtime, hidden with the others. **Hide them**: only system folders and what you list are readable. **Let the agent read them**: only sandbox-runtime can do this, the others hide them anyway and the panel warns. |
 | **Extra writable folders** | empty | Folders the agent can read and write, in addition to the workspace. |
 | **Hidden (cannot read)** | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh` | Paths the agent cannot read. |
@@ -69,7 +70,8 @@ Always added, and not editable:
 
 | Entry | Where it shows | Why |
 |---|---|---|
-| The workspace | Can read + write | The agent's working folder. |
+| The workspace | Can read + write, or Can read | The agent's working folder. Not there when **The project folder** is **Not shared**. |
+| `~/.cache/serebro/empty/<environment id>` | Can read + write | The empty folder the agent starts in instead of the project. Only with **Not shared**. |
 | The agent's settings folders | Can read + write | The agent stores its own settings and conversation history there. Listed per agent in [Supported agents](agents.md). Not shared with sandboxes that [do not use your logins](sandboxes.md#what-each-can-enforce). |
 | `~/.cache/serebro/tmp/<environment id>` | Can read + write | A private temp folder. The agent's `TMPDIR` points here. sandbox-runtime and nono only. |
 | The Serebro data folder | Cannot read, Never writable | It holds your stored keys. |
@@ -135,6 +137,7 @@ The agent receives no other environment variables from your machine, apart from 
 | **Prepare** / **Prepare again** | Writes the sandbox's settings and the [launch script](../how-to/launch-from-a-terminal.md). |
 | **▶ New chat** | Creates a chat in this environment and opens it. Greyed out when the sandbox or agent cannot be used in the browser. |
 | **Switch agent or sandbox** | Shows what would be different with another agent or sandbox, then changes it. See [Switch to another agent or sandbox](../how-to/switch-agent-or-sandbox.md). |
+| **Make a baseline from this** | Opens the environment's rules as a draft [baseline](../how-to/share-a-baseline.md). Nothing is saved until you do. |
 | **Edit** | Opens this form. |
 | **Delete** | Deletes the environment, its stored keys and its chats, after you confirm. Files in the workspace are not touched. |
 | **Run checks** | Runs the [sandbox checks](access-panel.md#sandbox-checks). |

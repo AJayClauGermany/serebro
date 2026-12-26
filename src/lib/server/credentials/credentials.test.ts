@@ -169,7 +169,7 @@ describe('a credential manager in front of a sandbox', () => {
 		sandbox: 'nono',
 		sandboxOptions: {},
 		approval: 'auto',
-		filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
+		filesystem: { project: 'read-write', reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 		network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 		policyFile: { mode: 'off', path: '', addAgentNeeds: true },
 		credentialManager: 'varlock',

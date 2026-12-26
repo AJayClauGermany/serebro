@@ -11,7 +11,7 @@ const input: EnvironmentInput = {
 	workspace: '/tmp/demo',
 	harness: 'claude-code',
 	model: 'claude-sonnet-4-5',
-	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
+	filesystem: { project: 'read-write', reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [] },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	sandbox: 'auto',
 	sandboxOptions: {},

@@ -341,6 +341,7 @@ export const fence: SandboxPlugin = {
 		"It does not use this machine's own proxy, if it has one. Paired with Varlock it does.",
 		'On Linux it does not block Unix sockets. Serebro hides /run, where Docker and other services have theirs. Hide any you keep elsewhere.'
 	],
+	readOnlyProject: true,
 	settingsLabel: 'Fence settings',
 	verified: 'run',
 	chat: true,

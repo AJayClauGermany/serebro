@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import AccessPanel from '#lib/components/AccessPanel.svelte';
+	import DifferenceList from '#lib/components/DifferenceList.svelte';
 	import LaunchPanel from '#lib/components/LaunchPanel.svelte';
 	import PolicyEditor from '#lib/components/PolicyEditor.svelte';
 	import SwitchPanel from '#lib/components/SwitchPanel.svelte';
@@ -77,6 +78,24 @@
 					<button class="danger" onclick={remove}>Delete</button>
 				</div>
 				{#if noChat}<div class="small muted">{noChat}</div>{/if}
+			</section>
+
+			<section class="box pad stack">
+				<div class="spread">
+					<h2>Baseline</h2>
+					<a class="btn small" href="/baseline?from={env.id}">Make a baseline from this</a>
+				</div>
+				{#if data.baseline.error}
+					<div class="error small">The <a href="/baseline">baseline</a> cannot be used until it is fixed.</div>
+				{:else if !data.baseline.differences}
+					<p class="small muted">A baseline is a file with rules for every environment, which you can share. There is none yet.</p>
+				{:else}
+					<p class="small">
+						Compared with <a href="/baseline">{data.baseline.name || 'the baseline'}</a>,
+						{data.baseline.differences.some((d) => d.kind === 'looser') ? 'this environment gives the agent more. Change that under Edit.' : 'nothing goes beyond it.'}
+					</p>
+					{#if data.baseline.differences.length}<DifferenceList differences={data.baseline.differences} />{/if}
+				{/if}
 			</section>
 
 			{#key env.updatedAt}<SwitchPanel {env} harnesses={data.harnesses} sandboxes={data.sandboxes} />{/key}

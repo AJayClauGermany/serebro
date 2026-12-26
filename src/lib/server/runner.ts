@@ -45,7 +45,7 @@ export const runAgent = Effect.fn('runAgent')(function* (opts: {
 		id: `serebro-${env.id}`,
 		provider: localSandbox({
 			backend: compiled.backend,
-			workspace: workspacePath(env),
+			workspace: compiled.workDir,
 			exec,
 			env: compiled.env
 		}),
@@ -178,7 +178,8 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 	const { exec } = plan;
 	if (!exec) return failed('Can be checked', `Serebro cannot run single commands in ${report.sandbox.label}.`);
 	const onHost = report.sandbox.kind === 'process';
-	const cwd = workspacePath(env);
+	const cwd = compiled.workDir;
+	const { project } = report.filesystem;
 	if (!fs.existsSync(cwd)) return failed('Workspace exists', `Missing: ${cwd}`);
 
 	for (const step of plan.launch.setup ?? []) {
@@ -193,7 +194,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 	// Not one with something in it the agent may use: that shows, as it should.
 	const usable = [...report.filesystem.allowRead, ...report.filesystem.readWrite].map((e) => real(e.value));
 	const firstDenied = report.filesystem.denyRead.find(
-		(d) => d.source !== 'runtime' && hasContent(real(d.value)) && !usable.some((p) => p.startsWith(`${real(d.value)}/`))
+		(d) => d.source !== 'runtime' && d.source !== 'workspace' && hasContent(real(d.value)) && !usable.some((p) => p.startsWith(`${real(d.value)}/`))
 	)?.value;
 	const allowed = report.network.allowed.filter((d) => !d.value.includes('*'));
 	const firstAllowed = (allowed.find((d) => d.source === 'agent') ?? allowed[0])?.value;
@@ -202,9 +203,15 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 		(h) => !report.network.allowed.some((a) => a.value === h || a.value === '*')
 	);
 
+	const workspace = workspacePath(env);
 	const probes: Array<{ name: string; command: string; expect: 'allowed' | 'blocked'; happened?: () => boolean }> = [
 		{ name: 'Runs a command', command: 'echo sandbox-ok', expect: 'allowed' },
-		{ name: 'Writes inside the workspace', command: `touch ${marker} && rm ${marker}`, expect: 'allowed' },
+		...(project === 'none'
+			? hasContent(workspace)
+				? [{ name: 'Reads the project', command: canSee(workspace), expect: 'blocked' as const }]
+				: []
+			: [{ name: 'Writes inside the workspace', command: `touch ${marker} && rm ${marker}`, expect: project === 'read' ? ('blocked' as const) : ('allowed' as const) }]),
+		...(project === 'read' && hasContent(workspace) ? [{ name: 'Reads the project', command: canSee(workspace), expect: 'allowed' as const }] : []),
 		// A container may let the agent write to a home folder of its own. What counts is this machine's.
 		{ name: 'Writes outside the workspace', command: `touch ${shellQuote(outside)}`, expect: 'blocked', happened: () => fs.existsSync(outside) },
 		{ name: 'Reads the Serebro data folder', command: canSee(DATA_DIR), expect: 'blocked' },

@@ -38,7 +38,7 @@ const env = (over: Over = {}): StoredEnvironment => ({
 	createdAt: '',
 	updatedAt: '',
 	...over,
-	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
+	filesystem: { project: 'read-write', reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false, ...over.network }
 });
 const from = (over: Over = {}) => {

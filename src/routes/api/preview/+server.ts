@@ -1,7 +1,8 @@
 // Compile an unsaved environment form into its access report, for the live preview, and check
 // which other sandboxes could enforce the same rules. With `from`, also list what is different
-// from the sandbox and agent it had before.
+// from the sandbox and agent it had before. When there is a baseline, compare with that too.
 import { Effect } from 'effect';
+import { compareWithBaseline, readBaseline } from '#lib/server/baseline.ts';
 import { api, requestJson } from '#lib/server/http.ts';
 import { compileChecked } from '#lib/server/policy.ts';
 import { sandboxFit } from '#lib/server/fit.ts';
@@ -31,10 +32,13 @@ export const POST = ({ request }) =>
 				createdAt: '',
 				updatedAt: ''
 			};
+			const compiled = yield* compileChecked(env, secrets);
+			const { baseline } = yield* readBaseline;
 			return {
-				report: (yield* compileChecked(env, secrets)).report,
+				report: compiled.report,
 				fit: sandboxFit(env, secrets),
-				review: from ? reviewSwitch(env, secrets, from) : null
+				review: from ? reviewSwitch(env, secrets, from) : null,
+				baseline: baseline && compareWithBaseline(env, compiled, baseline)
 			};
 		})
 	);

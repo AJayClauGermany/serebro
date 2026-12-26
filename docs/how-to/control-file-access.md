@@ -13,6 +13,16 @@ Paths can be absolute (`/srv/data`) or start with `~/`. In **Never writable**, a
 
 > **With any other sandbox**, the agent can read only the folders you grant, and what comes with the system or image. You can have that with sandbox-runtime too: see [the next section](#choose-what-happens-to-files-you-do-not-list). Some cannot hide or protect a file inside the project. The tag next to each sandbox on the form shows whether it can enforce your rules. See [Sandboxes compared](../reference/sandboxes.md).
 
+## Choose what the agent may do with the project
+
+Under **The project folder**, pick one:
+
+- **Read and write**: the agent can change your files. This is the default.
+- **Read only**: for a review or a question about the code. The agent cannot leave changes behind.
+- **Not shared**: the agent starts in an empty folder of its own and cannot see the project.
+
+If your sandbox cannot do **Read only**, the panel says so and the environment does not start.
+
 ## Choose what happens to files you do not list
 
 Under **Files you do not list**, pick one:

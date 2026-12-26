@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { compareWithBaseline, readBaseline } from '#lib/server/baseline.ts';
 import { formData } from '#lib/server/form-data.ts';
 import { page } from '#lib/server/http.ts';
 import { compileFor } from '#lib/server/policy.ts';
@@ -15,7 +16,9 @@ export const load = ({ params }) =>
 			const env = yield* store.getEnvironment(params.id);
 			const compiled = yield* compileFor(env);
 			const { harnesses, sandboxes } = formData(env);
+			const { baseline, error } = yield* readBaseline;
 			return {
+				baseline: { name: baseline?.name ?? '', error, differences: baseline && compareWithBaseline(env, compiled, baseline) },
 				harnesses,
 				sandboxes,
 				environment: yield* store.toView(env),

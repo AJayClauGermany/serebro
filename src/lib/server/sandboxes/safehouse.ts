@@ -86,6 +86,8 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		kept.push(p, spec.locate(e.value));
 	}
 	kept.push(hooks);
+	// Safehouse always lets the agent write where it starts. The rule for a folder in there comes after it.
+	const readOnlyStart = !writable.some((w) => isInside(spec.workspace, w.path));
 	const locked = [...new Set(kept)];
 	// Renaming a folder above a hidden or protected path would take the path out from under its rule.
 	const above = new Set<string>();
@@ -98,6 +100,14 @@ function compile(spec: SandboxSpec): SandboxPlan {
 	const profile = [
 		';; Made by Serebro. Do not edit: it is written again before every run.',
 		...(rules.length ? ['', ';; Hidden paths, and what is shared inside them.', ...rules.map((r) => r.text)] : []),
+		...(readOnlyStart
+			? [
+					'',
+					';; The project is read-only.',
+					`(deny file-write* (subpath ${str(spec.workspace)}))`,
+					...writable.filter((w) => isInside(w.path, spec.workspace)).map((w) => `(allow file-write* (subpath ${str(w.path)}))`)
+				]
+			: []),
 		'',
 		';; Read-only, and the folders around them may not be renamed.',
 		`(deny file-write*\n${list(locked, 'subpath')})`,
@@ -190,6 +200,7 @@ export const safehouse: SandboxPlugin = {
 	traits: { reads: 'listed', home: 'host', lan: 'reachable', project: 'live', tools: 'host' },
 	keyProxy: 'only-way-out',
 	quirks: ['macOS only.', 'It lets the agent write to the folders of common tools, such as ~/.npm and ~/.cargo, so a program there can be changed by it. Hide the ones you do not want it to touch.'],
+	readOnlyProject: true,
 	settingsLabel: 'Seatbelt rules added to Safehouse',
 	verified: 'docs',
 	checks(platform) {

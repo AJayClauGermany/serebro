@@ -33,6 +33,8 @@ export default ({ planMounts, line, which }) => ({
 				offline: { support: 'yes' },
 				domains: { support: 'yes' }
 			},
+			// It can share the project folder without letting the agent change it.
+			readOnlyProject: true,
 			// What it does where no rule says anything. Serebro compares these when an environment
 			// moves to or from another sandbox. Leave out what you do not know.
 			traits: { reads: 'listed', home: 'host', processes: 'hidden', project: 'live', tools: 'image' },

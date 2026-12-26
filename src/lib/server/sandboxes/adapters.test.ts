@@ -43,7 +43,7 @@ const env = (over: Over = {}): StoredEnvironment => ({
 	createdAt: '',
 	updatedAt: '',
 	...over,
-	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
+	filesystem: { project: 'read-write', reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false, ...over.network }
 });
 const on = (id: string): ResolvedBackend => ({ id, label: getSandbox(id).label, reason: 'test', unavailable: null });
@@ -312,6 +312,57 @@ describe('asb', () => {
 		} finally {
 			fs.rmSync(probe, { recursive: true });
 		}
+	});
+});
+
+describe('the project folder', () => {
+	const empty = path.join(os.homedir(), '.cache', 'serebro', 'empty', 'E1');
+	const off = { network: { mode: 'none' as const } };
+
+	it('is read-only everywhere, or the environment does not start', () => {
+		for (const s of SANDBOXES) {
+			const c = compile(s.id, { ...off, filesystem: { project: 'read' } });
+			expect(c.report.filesystem.readWrite.map((e) => e.value), s.id).not.toContain(ws);
+			expect(c.problems.some((p) => p.includes('cannot share the project read-only')), s.id).toBe(!s.readOnlyProject);
+		}
+		const args = (id: string) => compile(id, { ...off, filesystem: { project: 'read' } }).plan.launch.run;
+		expect(args('docker')).toContain(`source=${ws},target=${ws},readonly`);
+		expect(args('smolvm')).toContain(`${ws}:${ws}:ro`);
+		const srt = JSON.parse(file(compile('srt', { filesystem: { project: 'read' } }), 'srt-settings.json')).filesystem;
+		expect(srt.allowWrite).not.toContain(ws);
+		expect(srt.allowRead).toContain(ws);
+		const nono = JSON.parse(file(compile('nono', { filesystem: { project: 'read' } }), 'nono-profile.json')).filesystem;
+		expect(nono.allow).not.toContain(ws);
+		expect(nono.read).toContain(ws);
+	});
+
+	it('is closed again in Agent Safehouse, which opens it by itself', () => {
+		const text = file(compile('safehouse', { ...off, filesystem: { project: 'read', readWrite: ['private'] } }, {}, 'darwin'), 'serebro.sb');
+		const [closed, opened] = [`(deny file-write* (subpath "${ws}"))`, `(allow file-write* (subpath "${path.join(ws, 'private')}"))`].map((r) => text.indexOf(r));
+		expect(closed).toBeGreaterThan(-1);
+		expect(opened).toBeGreaterThan(closed);
+		expect(file(compile('safehouse', off, {}, 'darwin'), 'serebro.sb')).not.toContain('The project is read-only');
+	});
+
+	it('is nowhere to be found when it is not shared', () => {
+		for (const s of SANDBOXES) {
+			const c = compile(s.id, { ...off, filesystem: { project: 'none' } });
+			expect(c.workDir, s.id).toBe(empty);
+			expect(c.createDirs, s.id).toContain(empty);
+			// srt, nono and Fence name it to hide it, and Safehouse does so in a file.
+			if (s.kind !== 'process') expect(JSON.stringify([c.plan.launch, c.plan.settings]), s.id).not.toContain(ws);
+		}
+		const srt = JSON.parse(file(compile('srt', { filesystem: { project: 'none', denyRead: ['secret.txt'] } }), 'srt-settings.json')).filesystem;
+		expect(srt.denyRead).toEqual(expect.arrayContaining([ws, path.join(ws, 'secret.txt')]));
+		expect(srt.allowWrite).not.toContain(ws);
+	});
+
+	it('does not come along with a folder around it', () => {
+		const blocked = (over: Partial<StoredEnvironment['filesystem']>) => compile('srt', { filesystem: over }).report.blocked;
+		expect(blocked({ project: 'read', readWrite: [root] })).toMatch(/has the project in it/);
+		expect(blocked({ project: 'none', allowRead: [root] })).toMatch(/has the project in it/);
+		expect(blocked({ project: 'read', allowRead: [root] }) ?? '').not.toMatch(/has the project in it/);
+		expect(blocked({ project: 'read', readWrite: [path.join(ws, 'private')] }) ?? '').not.toMatch(/has the project in it/);
 	});
 });
 

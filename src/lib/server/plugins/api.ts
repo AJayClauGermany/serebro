@@ -31,7 +31,10 @@ export interface SandboxSpec {
 	/** A name that is unique to the environment and safe everywhere: letters, digits and hyphens. */
 	name: string;
 	platform: NodeJS.Platform;
-	/** Absolute path of the project folder. */
+	/**
+	 * Absolute path of the folder the agent starts in: the project, or an empty folder when the project
+	 * is not shared. Whether it is writable is up to `files`, like for any other path.
+	 */
 	workspace: string;
 	home: string;
 	/** Private temp folder on this machine. Only sandboxes that share this machine's files use it. */
@@ -154,6 +157,11 @@ export interface SandboxPlugin {
 	 *   This also gives a sandbox that can only turn the network on or off a list of websites.
 	 */
 	keyProxy?: 'own-filter' | 'only-way-out';
+	/**
+	 * Set to true when `compile` can share `SandboxSpec.workspace` read-only: it is then in
+	 * `files.allowRead` and not in `files.readWrite`. Without this, such an environment does not start.
+	 */
+	readOnlyProject?: boolean;
 	options?: SandboxOption[];
 	quirks?: string[];
 	/** What its generated settings are called in the UI. */

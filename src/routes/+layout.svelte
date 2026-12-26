@@ -5,8 +5,8 @@
 
 	let { children }: LayoutProps = $props();
 	const at = $derived(page.url.pathname);
-	const NAV = [['/', 'Environments'], ['/sandboxes', 'Sandboxes'], ['/harnesses', 'Agents']] as const;
-	const here = (href: string) => (href === '/' ? !at.startsWith('/sandboxes') && !at.startsWith('/harnesses') : at.startsWith(href));
+	const NAV = [['/', 'Environments'], ['/baseline', 'Baseline'], ['/sandboxes', 'Sandboxes'], ['/harnesses', 'Agents']] as const;
+	const here = (href: string) => (href === '/' ? !NAV.some(([other]) => other !== '/' && at.startsWith(other)) : at.startsWith(href));
 </script>
 
 <svelte:head>

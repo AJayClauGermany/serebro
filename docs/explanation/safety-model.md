@@ -90,7 +90,7 @@ Whatever you use, click **Run checks** where it is offered. It tries the rules f
 
 ## What the sandbox does not protect
 
-**The workspace itself.** The agent has full write access there. It can delete files or rewrite your code badly. Use version control, commit before large tasks, and read the diff.
+**The workspace itself.** The agent has full write access there, unless you set **The project folder** to **Read only** or **Not shared**. It can delete files or rewrite your code badly. Use version control, commit before large tasks, and read the diff.
 
 **What you allow.** If you allow a domain, the agent can send data to it. If you add a writable folder, the agent can change everything in it. If your workspace is your whole home folder, the write wall protects very little. Serebro warns about that last case.
 
@@ -118,6 +118,12 @@ Before you loosen a rule, ask what the agent could now do, combined with everyth
 | Remove a hidden path | Is the network closed tightly enough that reading this does not matter? |
 
 Then make the change, look at the access panel, and click **Run checks**.
+
+## Start closed, then add
+
+Serebro's own defaults are a compromise: closed enough to be safe, open enough for an agent to work at once. A [baseline](../how-to/share-a-baseline.md) goes the other way. Everything it does not mention is closed, so each thing the agent can do is there because somebody wrote it down.
+
+That is also why it compares and does not block. Real work needs more than a strict floor. The useful thing is to see what was added, and by which environment.
 
 ## Why the agent's own prompts are off
 

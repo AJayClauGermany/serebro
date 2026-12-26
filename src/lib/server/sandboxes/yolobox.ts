@@ -139,6 +139,7 @@ export const yolobox: SandboxPlugin = {
 		'Its settings files, your own included, are not used. Everything is set in Serebro.',
 		'The image is large: 2.3 GB to download.'
 	],
+	readOnlyProject: true,
 	settingsLabel: 'yolobox arguments',
 	verified: 'run',
 	checks(platform): SystemCheck[] {

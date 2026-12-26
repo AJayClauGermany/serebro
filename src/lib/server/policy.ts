@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Effect } from 'effect';
-import type { AccessEntry, AccessReport, ApprovalMode, SandboxBackendId } from '#lib/types.ts';
+import type { AccessEntry, AccessReport, ApprovalMode, FileAccess, SandboxBackendId } from '#lib/types.ts';
 import { DATA_DIR } from './config.ts';
 import { lookUpScripts } from './credentials/shared.ts';
 import { FileSystemError, SandboxBlocked } from './errors.ts';
@@ -16,6 +16,7 @@ import { approvalFor, getHarness, which } from './harnesses.ts';
 import type { CredentialPlan, SandboxPlan, SandboxSpec } from './plugins/api.ts';
 import { findCredentialManager } from './plugins/registry.ts';
 import { getSandbox, resolveBackend, traitsOf, type ResolvedBackend } from './sandbox-backends.ts';
+import { isInside } from './sandboxes/mounts.ts';
 import { systemFolders } from './sandboxes/needs.ts';
 import { proxyHostPort } from './sandboxes/nono-profile.ts';
 import { asList, entryPath, POLICY_FILE_NOTE } from './sandboxes/srt.ts';
@@ -60,6 +61,8 @@ export const PACKAGE_MANAGER_DOMAINS = [
 export interface CompiledPolicy {
 	backend: SandboxBackendId;
 	plan: SandboxPlan;
+	/** Folder the agent starts in: the project, or an empty one when the project is not shared. */
+	workDir: string;
 	report: AccessReport;
 	/** Variables for every sandboxed command (includes secret values; server only). */
 	env: Record<string, string>;
@@ -90,6 +93,9 @@ export function tmpDirFor(envId: string) {
 
 /** Certificates of a credential manager. The agent can read them. */
 export const certDirFor = (envId: string) => path.join(os.homedir(), '.cache', 'serebro', 'certs', envId);
+
+/** Where the agent starts when the project is not shared with it. */
+export const emptyDirFor = (envId: string) => path.join(os.homedir(), '.cache', 'serebro', 'empty', envId);
 
 /** The policy files Serebro may read. The agent can never create or change them. */
 function protectedPolicyFiles(env: StoredEnvironment): AccessEntry[] {
@@ -211,6 +217,8 @@ export function compilePolicy(
 	let allowed: AccessEntry[], denied: AccessEntry[], localBinding: boolean;
 	const readMode = file ? 'auto' : (env.filesystem.reads ?? 'auto');
 	let listed = readMode === 'listed';
+	let project: FileAccess = file ? 'read-write' : (env.filesystem.project ?? 'read-write');
+	const emptyDir = project === 'none' ? emptyDirFor(env.id) : null;
 	if (file) {
 		const fsIn = fileConfig.filesystem ?? {};
 		const netIn = fileConfig.network ?? {};
@@ -225,23 +233,34 @@ export function compilePolicy(
 		denied = uniq(fromList(netIn.deniedDomains));
 		localBinding = !!netIn.allowLocalBinding;
 		const writable = asList(fsIn.allowWrite).map((e) => path.resolve(workspace, expandHome(entryPath(e))));
-		if (!writable.some((w) => workspace === w || workspace.startsWith(w + path.sep)))
+		if (!writable.some((w) => isInside(workspace, w))) {
+			project = 'read';
 			warnings.push('The policy file does not make the workspace writable (add "." to filesystem.allowWrite). The agent will not be able to edit files.');
+		}
 	} else {
-		const mine = (list: string[], defaults: string[] = []) => list.map((v): AccessEntry => ({ value: v, source: defaults.includes(v) ? 'default' : 'you' }));
-		readWrite = uniq([{ value: workspace, source: 'workspace', note: 'Project folder' }, ...mine(env.filesystem.readWrite), ...agentWrites, ...runtimeWrites]);
-		denyRead = uniq([...mine(env.filesystem.denyRead, RECOMMENDED_DENY_READ), ...runtimeDenyRead]);
-		allowRead = uniq(mine(env.filesystem.allowRead));
+		// A sandbox may read a relative path from the folder it starts in. It is about the project.
+		const place = (v: string) => (emptyDir && !/^[~/]/.test(v) ? path.join(workspace, v) : v);
+		const mine = (list: string[], defaults: string[] = []) => list.map((v): AccessEntry => ({ value: place(v), source: defaults.includes(v) ? 'default' : 'you' }));
+		const start: AccessEntry[] =
+			project === 'read-write'
+				? [{ value: workspace, source: 'workspace', note: 'Project folder' }]
+				: emptyDir
+					? [{ value: emptyDir, source: 'agent', note: 'An empty folder to start in, because the project is not shared' }]
+					: [];
+		readWrite = uniq([...start, ...mine(env.filesystem.readWrite), ...agentWrites, ...runtimeWrites]);
+		denyRead = uniq([...(project === 'none' ? [{ value: workspace, source: 'workspace' as const, note: 'Project folder: not shared' }] : []), ...mine(env.filesystem.denyRead, RECOMMENDED_DENY_READ), ...runtimeDenyRead]);
+		allowRead = uniq([...(project === 'read' ? [{ value: workspace, source: 'workspace' as const, note: 'Project folder, read-only' }] : []), ...mine(env.filesystem.allowRead)]);
 		denyWrite = uniq([...mine(env.filesystem.denyWrite, RECOMMENDED_DENY_WRITE), ...runtimeDenyWrite]);
+		const sites = (list: string[]) => list.map((value): AccessEntry => ({ value, source: 'you' }));
 		allowed =
 			mode === 'limited'
 				? uniq([
-						...mine(env.network.allowedDomains),
+						...sites(env.network.allowedDomains),
 						...agentDomains,
 						...(env.network.packageManagers ? PACKAGE_MANAGER_DOMAINS.map((v): AccessEntry => ({ value: v, source: 'packages' })) : [])
 					])
 				: [];
-		denied = mode === 'none' ? [] : uniq(mine(env.network.deniedDomains));
+		denied = mode === 'none' ? [] : uniq(sites(env.network.deniedDomains));
 		localBinding = env.network.allowLocalBinding;
 	}
 	if (env.harness === 'opencode' && sandbox.chat) localBinding = true;
@@ -320,7 +339,7 @@ export function compilePolicy(
 
 	// ---- warnings ----
 	if (!fs.existsSync(workspace)) warnings.push(`Workspace folder does not exist: ${workspace}`);
-	if (workspace === os.homedir() || workspace === path.parse(workspace).root)
+	if (project === 'read-write' && (workspace === os.homedir() || workspace === path.parse(workspace).root))
 		warnings.push(`The workspace is ${workspace}, so the agent can write almost everywhere. Pick a project folder instead.`);
 	if (sandbox.kind === 'process' && !which(harness.binary))
 		warnings.push(`${harness.label} is not installed (\`${harness.binary}\` not on PATH). Install: ${harness.installHint}`);
@@ -340,6 +359,15 @@ export function compilePolicy(
 		blocks.push(`${sandbox.label} cannot hide the files you did not list. Choose "Whatever ${sandbox.label} does" under Files, or pick another sandbox.`);
 	if (readMode === 'open' && traits.reads === 'listed')
 		warnings.push(showsLess(sandbox.label));
+	if (!file && project !== 'read-write') {
+		if (project === 'read' && !sandbox.readOnlyProject)
+			blocks.push(`${sandbox.label} cannot share the project read-only. Choose another setting for the project folder under Files, or pick another sandbox.`);
+		// The project would come along with a folder around it.
+		const at = resolve(workspace);
+		const around = [...readWrite, ...(project === 'none' ? allowRead : [])].find((e) => e.source !== 'workspace' && isInside(at, resolve(e.value)));
+		if (around)
+			blocks.push(`The project folder is set to ${project === 'read' ? 'read-only' : 'not shared'}, but the agent is given ${around.value}, which has the project in it. Remove one of the two under Files.`);
+	}
 
 	const certDir = certDirFor(env.id);
 	const generated = generatedDir(env.id);
@@ -413,7 +441,7 @@ export function compilePolicy(
 	const spec: SandboxSpec = {
 		name: sandboxName(env.id),
 		platform,
-		workspace,
+		workspace: emptyDir ?? workspace,
 		home: os.homedir(),
 		tmpDir: tmpDir ?? os.tmpdir(),
 		dir: generated,
@@ -484,6 +512,7 @@ export function compilePolicy(
 			canProbe: !!plan.exec
 		},
 		filesystem: {
+			project,
 			reads: listed ? 'listed' : (traits.reads ?? 'unknown'),
 			readWrite: uniq([...kept(readWrite), ...(plan.readWrite ?? [])]),
 			readOnly: uniq(plan.readOnly ?? []),
@@ -509,12 +538,13 @@ export function compilePolicy(
 	return {
 		backend: backend.id,
 		plan,
+		workDir: emptyDir ?? workspace,
 		report,
 		env: { ...plainEnv, ...childEnv },
 		secretNames: [...direct, ...masked.filter((m) => m.source !== 'file')].map((e) => e.value),
 		problems,
 		secretFiles,
-		createDirs: [...(tmpDir ? [tmpDir] : []), ...(plan.createDirs ?? [])]
+		createDirs: [...(tmpDir ? [tmpDir] : []), ...(emptyDir ? [emptyDir] : []), ...(plan.createDirs ?? [])]
 	};
 }
 
@@ -536,7 +566,7 @@ export function starterPolicy(env: StoredEnvironment): string {
 	const { report } = compilePolicy(formEnv, {}, SRT_FOR_STARTER);
 	const listed = report.filesystem.reads === 'listed';
 	const pick = (list: AccessEntry[], drop: AccessEntry['source'][] = ['runtime']) =>
-		list.filter((e) => !drop.includes(e.source)).map((e) => (e.source === 'workspace' ? '.' : e.value));
+		list.filter((e) => !drop.includes(e.source) && e.value !== emptyDirFor(env.id)).map((e) => (e.source === 'workspace' ? '.' : e.value));
 	const config = {
 		filesystem: {
 			allowWrite: pick(report.filesystem.readWrite),

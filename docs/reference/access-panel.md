@@ -39,7 +39,7 @@ Each entry has a tag saying why it is there.
 
 | Tag | Meaning |
 |---|---|
-| **workspace** | The environment's workspace folder. |
+| **workspace** | The environment's workspace folder, or the empty folder used in its place. |
 | **you** | You added it on the form. |
 | **default** | Pre-filled by Serebro: the hidden folders, and the protected `.env` files. |
 | **agent** | The selected agent needs it: its settings folder, its model API. |
@@ -60,7 +60,8 @@ Each row shows the check, what was **expected** (`allowed` or `blocked`) and the
 | Check | Expected | What it does |
 |---|---|---|
 | Runs a command | allowed | Runs `echo` inside the sandbox. |
-| Writes inside the workspace | allowed | Creates and removes a small file in the workspace. |
+| Writes inside the workspace | allowed | Creates and removes a small file in the workspace. Expected `blocked` when the project folder is **Read only**. Left out when it is **Not shared**. |
+| Reads the project | allowed or blocked | Lists the workspace. Allowed with **Read only**, blocked with **Not shared**. Left out with **Read and write**, or if the folder is empty. |
 | Writes outside the workspace | blocked | Tries to create a file in your home folder. In a container, what counts is whether the file shows up on this machine. |
 | Reads the Serebro data folder | blocked | Tries to list the folder that holds your keys. |
 | Changes its own policy file | blocked | Tries to write the project policy file. sandbox-runtime only. |
