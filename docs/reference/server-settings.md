@@ -18,6 +18,7 @@ Set these in the terminal before starting Serebro. A value Serebro cannot unders
 | `SEREBRO_IDLE_TIMEOUT` | `15 minutes` | How long a browser chat may go without output before it is stopped. Same format. |
 | `SEREBRO_NONO_BIN` | Found on `PATH` | Full path to the `nono` program. |
 | `SEREBRO_SRT_BIN` | The bundled copy | Full path to a different sandbox-runtime program. |
+| `SEREBRO_VARLOCK_BIN` | Found on `PATH` | Full path to the `varlock` program. |
 | `SEREBRO_ALLOWED_HOSTS` | none | Extra host names Serebro answers to, separated by commas. |
 | `SEREBRO_ALLOW_REMOTE` | off | Set to `1` to accept connections from other machines. |
 | `HTTPS_PROXY`, `HTTP_PROXY` | none | Your network's proxy. The sandbox sends allowed traffic through it. |
@@ -55,7 +56,7 @@ Everything is in the data folder. The **System** box on the home page shows its 
 | `secrets.json` | Key values. Readable only by your user account. |
 | `sessions.json` | The list of chats. |
 | `messages/` | Chat transcripts. |
-| `sandboxes/<environment id>/` | The generated sandbox settings, `launch.sh`, and `env.sh`, which holds the environment's key values. Readable only by your user account. |
+| `sandboxes/<environment id>/` | The generated sandbox settings, `launch.sh`, and `env.sh`, which holds the environment's key values. Keys that Varlock masks are in files called `key-…` instead. Readable only by your user account. |
 | `backups/<agent>/` | Earlier versions of agent settings files, from before Serebro changed them. The last 20 are kept. They can contain keys. |
 | `plugins/` | Your [plugins](../how-to/write-a-plugin.md). Loaded when Serebro starts. |
 
@@ -63,9 +64,9 @@ With every sandbox the data folder is kept out of the agent's reach.
 
 When you use the **Agents** page, Serebro also changes that agent's own [settings files](agents.md#settings-files) in your home folder.
 
-Outside the data folder, Serebro creates a private temp folder for each environment at `~/.cache/serebro/tmp/<environment id>`.
+Outside the data folder, Serebro creates a private temp folder for each environment at `~/.cache/serebro/tmp/<environment id>`. With Varlock, `~/.cache/serebro/certs/<environment id>` holds the certificates of running agents. There are no keys in it.
 
-To back up or move Serebro, copy the data folder. Treat the whole folder like a password file, because `secrets.json`, `env.sh` and `backups/` can all hold keys. The launch scripts contain full paths, so click **Prepare again** on each environment after a move.
+To back up or move Serebro, copy the data folder. Treat the whole folder like a password file, because `secrets.json`, `sandboxes/` and `backups/` can all hold keys. The launch scripts contain full paths, so click **Prepare again** on each environment after a move.
 
 ## Limits
 

@@ -12,7 +12,7 @@ import type { ProbeResult, SessionView } from '#lib/types.ts';
 import { DATA_DIR, serverConfig } from './config.ts';
 import { getHarness, which } from './harnesses.ts';
 import { AgentFailed, AgentTimedOut, SandboxBlocked } from './errors.ts';
-import { prepareSandbox } from './policy.ts';
+import { prepareSandbox, type CompiledPolicy } from './policy.ts';
 import { projectPolicyPath, workspacePath } from './policy-file.ts';
 import { getSandbox } from './sandbox-backends.ts';
 import type { StoredEnvironment } from './schemas.ts';
@@ -184,7 +184,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 	for (const step of plan.launch.setup ?? []) {
 		// Building an image can take minutes the first time.
 		const r = yield* run(step.command, cwd, compiled.env, Duration.minutes(10));
-		if (r.code !== 0) return failed(step.title, redact(r.out, compiled.env));
+		if (r.code !== 0) return failed(step.title, redact(r.out, compiled));
 	}
 
 	const marker = `.serebro-probe-${Date.now()}`;
@@ -260,7 +260,7 @@ export const probeEnvironment = Effect.fn('probeEnvironment')(function* (env: St
 			Effect.map((r): ProbeResult => {
 				const { happened, ...probe } = p;
 				const outcome = (happened ? happened() : r.code === 0) ? 'allowed' : 'blocked';
-				return { ...probe, outcome, pass: outcome === p.expect, output: redact(r.out, compiled.env) };
+				return { ...probe, outcome, pass: outcome === p.expect, output: redact(r.out, compiled) };
 			})
 		)
 	).pipe(
@@ -307,8 +307,8 @@ function hasContent(p: string) {
 	}
 }
 
-function redact(text: string, env: Record<string, string>) {
+function redact(text: string, { env, secretFiles }: CompiledPolicy) {
 	let out = text;
-	for (const v of Object.values(env)) if (v.length >= 8) out = out.split(v).join('••••');
+	for (const v of [...Object.values(env), ...secretFiles.map((f) => f.content)]) if (v.length >= 8) out = out.split(v).join('••••');
 	return out;
 }

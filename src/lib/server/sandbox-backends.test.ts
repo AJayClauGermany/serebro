@@ -12,6 +12,8 @@ const info = (id: string, label: string, bin: string, ok: boolean): SandboxBacke
 	summary: '',
 	capabilities: getSandbox('srt').capabilities,
 	options: [],
+	traits: {},
+	pairs: false,
 	quirks: [],
 	policyFiles: false,
 	chat: true,

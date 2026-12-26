@@ -23,6 +23,34 @@ All of them can limit which folders the agent writes to. If a sandbox cannot enf
 - **Hide files** and **Protect files** are about a path *inside* a folder the agent may use, such as `.env` in the project.
 - **Uses your logins** means the agent sees its own settings folder on this machine, such as `~/.claude`. Where the answer is No, the agent has a home folder of its own, so add a key or log in there.
 
+- **Mask keys** is what the sandbox does itself. nono can also have keys masked by [Varlock](#credential-managers).
+
+## What they do where no rule says anything
+
+These are the differences Serebro points out when you [switch](../how-to/switch-agent-or-sandbox.md).
+
+| | Files you did not list | Agent's home folder | Other running programs | Other devices on your network | Your project | Programs |
+|---|---|---|---|---|---|---|
+| **sandbox-runtime** | Readable, unless you choose **Hide them** | Its config folder is shared | Hidden on Linux | Blocked | Your files | Yours |
+| **nono** | Hidden | Its config folder is shared | Visible | Blocked | Your files | Yours |
+| **Docker, Podman, Apple container, asb** | Hidden | Its config folder is shared | Hidden | Reachable | Your files | The image's |
+| **Docker Sandboxes, brig** | Hidden | Its own | Hidden | Not known | Your files | The image's |
+| **microsandbox** | Hidden | Its own | Hidden | Blocked | Your files | The image's |
+| **OpenShell** | Hidden | Its own | Hidden | Not known | A copy | The image's |
+| **Vercel Sandbox** | Hidden | Its own | Hidden | Blocked | A copy | The image's |
+
+"Hidden" never includes system folders: programs could not start without them. "Not known" means the vendor's documentation does not say. With the network off or limited to a list of websites, other devices are blocked too.
+
+## Credential managers
+
+A credential manager handles keys and nothing else, in front of a sandbox.
+
+| | Works with | Needs | Tested |
+|---|---|---|---|
+| **[Varlock](https://varlock.dev/sandboxes/overview/)** | sandbox-runtime, nono | The `varlock` program | Run, on Linux |
+
+Others are refused, because the sandbox must filter requests before the manager sees them. See [Who handles the keys](../explanation/safety-model.md#who-handles-the-keys).
+
 ## How far each was tested
 
 | Level | Sandboxes | What it means |
@@ -102,7 +130,7 @@ On Windows, run Serebro in WSL2.
 
 | | sandbox-runtime | nono |
 |---|---|---|
-| **Reading files** | Everything is readable except hidden paths | Only system folders, the workspace and paths you grant are readable. Your home folder is hidden by default. |
+| **Reading files** | Everything is readable except hidden paths. With **Hide them**, the same as nono (run on Linux, not yet on macOS). | Only system folders, the workspace and paths you grant are readable. Your home folder is hidden by default. |
 | **Network** | Always a list of websites, or off | The same |
 | **Policy files** | Yes | No. The form turns them off. |
 | **Allow local ports** | Yes | Linux only, where user namespaces are available. Blocked on macOS. |

@@ -5,7 +5,8 @@
 //
 //   export default ({ planMounts, line, q, which }) => ({
 //     sandboxes: [{ id: 'my-sandbox', ... }],   // SandboxPlugin
-//     harnesses: [{ id: 'my-agent', ... }]      // HarnessPlugin
+//     harnesses: [{ id: 'my-agent', ... }],     // HarnessPlugin
+//     credentialManagers: [{ id: 'my-keys', ... }]   // CredentialManagerPlugin
 //   });
 
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ import { DATA_DIR } from '../config.ts';
 import { dockerfile, imageName } from '../sandboxes/image.ts';
 import { planMounts } from '../sandboxes/mounts.ts';
 import { line, q, shellQuote, which } from '../shell.ts';
-import type { HarnessPlugin, SandboxPlugin, SerebroPlugin } from './api.ts';
+import type { CredentialManagerPlugin, HarnessPlugin, SandboxPlugin, SerebroPlugin } from './api.ts';
 import { register } from './registry.ts';
 
 export const PLUGIN_DIR = path.join(DATA_DIR, 'plugins');
@@ -66,6 +67,14 @@ function checkHarness(p: unknown): HarnessPlugin {
 	};
 }
 
+function checkCredentialManager(p: unknown): CredentialManagerPlugin {
+	need(p, 'credential manager', { id: 'string', label: 'string', checks: 'function', compile: 'function' });
+	const m = p as CredentialManagerPlugin;
+	// Means "the sandbox does it" in a stored environment.
+	if (m.id === 'sandbox') throw new Error('credential manager: the id "sandbox" is taken');
+	return { ...m, vendor: m.vendor ?? '', homepage: m.homepage ?? '', summary: m.summary ?? '' };
+}
+
 /** Load every plugin file. One that fails is reported and skipped; it never stops the server. */
 export async function loadPlugins(dir = PLUGIN_DIR): Promise<PluginStatus[]> {
 	const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.m?js$/.test(f)).sort() : [];
@@ -80,6 +89,7 @@ export async function loadPlugins(dir = PLUGIN_DIR): Promise<PluginStatus[]> {
 			// Check everything first, so a file with one mistake does not half load.
 			const sandboxes = (plugin.sandboxes ?? []).map(checkSandbox);
 			const harnesses = (plugin.harnesses ?? []).map(checkHarness);
+			const managers = (plugin.credentialManagers ?? []).map(checkCredentialManager);
 			for (const s of sandboxes) {
 				register('sandbox', s, file);
 				status.sandboxes.push(s.id);
@@ -87,6 +97,10 @@ export async function loadPlugins(dir = PLUGIN_DIR): Promise<PluginStatus[]> {
 			for (const h of harnesses) {
 				register('harness', h, file);
 				status.harnesses.push(h.id);
+			}
+			for (const m of managers) {
+				register('credentialManager', m, file);
+				(status.credentialManagers ??= []).push(m.id);
 			}
 		} catch (e) {
 			status.error = e instanceof Error ? e.message : String(e);

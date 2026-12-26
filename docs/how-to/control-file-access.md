@@ -11,7 +11,17 @@ The starting point, with the default sandbox (sandbox-runtime):
 
 Paths can be absolute (`/srv/data`) or start with `~/`. In **Never writable**, a path with neither is taken as inside the workspace.
 
-> **With any other sandbox**, the agent can read only the folders you grant, and what comes with the system or image. Some cannot hide or protect a file inside the project. The tag next to each sandbox on the form shows whether it can enforce your rules. See [Sandboxes compared](../reference/sandboxes.md).
+> **With any other sandbox**, the agent can read only the folders you grant, and what comes with the system or image. You can have that with sandbox-runtime too: see [the next section](#choose-what-happens-to-files-you-do-not-list). Some cannot hide or protect a file inside the project. The tag next to each sandbox on the form shows whether it can enforce your rules. See [Sandboxes compared](../reference/sandboxes.md).
+
+## Choose what happens to files you do not list
+
+Under **Files you do not list**, pick one:
+
+- **Whatever … does**: the sandbox's own habit. sandbox-runtime lets the agent read them, the others hide them.
+- **Hide them**: the agent reads only system folders, the workspace, its own settings folder and what you list. The same in every sandbox.
+- **Let the agent read them**: except what is under **Hidden**. Only sandbox-runtime can do this. The others still hide them and the panel says so.
+
+**Hide them** is the safer choice. If a tool then cannot find something, add its folder under **Extra readable folders**.
 
 ## Let the agent work in a second folder
 
@@ -25,9 +35,9 @@ The folder appears under **Can read + write**, tagged **you**.
 
 ## Let the agent read a folder without changing it
 
-With sandbox-runtime there is nothing to do, unless the folder is hidden: the agent can already read it.
+With sandbox-runtime there is nothing to do, unless the folder is hidden or you chose **Hide them**: the agent can already read it.
 
-With any other sandbox:
+Otherwise:
 
 1. Open **Files**.
 2. Under **Extra readable folders**, type the folder path and add it.
@@ -47,10 +57,8 @@ Keep the pre-filled entries (`~/.ssh`, `~/.aws` and the rest) unless you have a 
 
 ## Show one part of a hidden folder
 
-This is for sandbox-runtime.
-
 1. Hide the outer folder as above, for example `~/Documents`.
-2. Under **Re-allow reading inside a hidden folder**, add the inner path, for example `~/Documents/specs`.
+2. Under **Extra readable folders**, add the inner path, for example `~/Documents/specs`.
 3. Save.
 
 ## Stop the agent changing a file in the workspace

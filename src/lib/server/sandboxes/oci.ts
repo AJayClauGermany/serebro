@@ -5,7 +5,7 @@
 // machine, so logins, project settings and absolute paths keep working inside.
 
 import path from 'node:path';
-import type { SystemCheck } from '#lib/types.ts';
+import type { SystemCheck, Traits } from '#lib/types.ts';
 import type { GeneratedFile, SandboxPlan, SandboxPlugin, SandboxSpec } from '../plugins/api.ts';
 import { line } from '../shell.ts';
 import { answersTo, tool, unsupported } from './checks.ts';
@@ -148,6 +148,7 @@ const LIMIT_OPTIONS = [
 
 const capabilities = (over: Partial<SandboxPlugin['capabilities']> = {}): SandboxPlugin['capabilities'] => ({
 	write: { support: 'yes' },
+	reads: { support: 'yes', note: 'Always' },
 	hide: { support: 'yes', note: 'Paths that exist when it starts' },
 	protect: { support: 'yes', note: 'Paths that exist when it starts.' },
 	offline: { support: 'yes' },
@@ -157,6 +158,8 @@ const capabilities = (over: Partial<SandboxPlugin['capabilities']> = {}): Sandbo
 	home: { support: 'yes', note: 'Logins kept in files. A login in the macOS keychain does not carry over.' },
 	...over
 });
+
+const TRAITS_OF_A_CONTAINER: Traits = { reads: 'listed', home: 'host', processes: 'hidden', lan: 'reachable', project: 'live', tools: 'image' };
 
 const quirks = [
 	'The agent runs from an image, so tools installed on this machine are not there. Add them with an image of your own.',
@@ -172,6 +175,7 @@ export const docker: SandboxPlugin = {
 	platforms: ['linux', 'darwin'],
 	summary: 'The agent runs in a container that has only the folders you grant. Add gVisor or Kata as the runtime for a stronger wall.',
 	capabilities: capabilities(),
+	traits: TRAITS_OF_A_CONTAINER,
 	options: [
 		IMAGE_OPTION,
 		{
@@ -209,6 +213,7 @@ export const podman: SandboxPlugin = {
 	platforms: ['linux', 'darwin'],
 	summary: 'Like Docker, without a background service and without root.',
 	capabilities: capabilities(),
+	traits: TRAITS_OF_A_CONTAINER,
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'On SELinux machines its label separation is turned off for this container, because relabelling your home folder would break other programs.'],
 	settingsLabel: 'podman run arguments',
@@ -230,6 +235,7 @@ export const appleContainer: SandboxPlugin = {
 	platforms: ['darwin'],
 	summary: "Apple's own container tool. Each container gets its own small virtual machine.",
 	capabilities: capabilities({ offline: { support: 'no', note: 'No documented way to turn it off' } }),
+	traits: TRAITS_OF_A_CONTAINER,
 	options: [IMAGE_OPTION, ...LIMIT_OPTIONS],
 	quirks: [...quirks, 'Needs a Mac with Apple silicon and macOS 26.'],
 	settingsLabel: 'container run arguments',

@@ -26,13 +26,14 @@ Set up an environment:
 - [Choose a sandbox](how-to/choose-a-sandbox.md)
 - [Run an agent in Docker](how-to/run-in-docker.md): images, ports and limits. Podman and Apple container work the same way.
 - [Use nono when sandbox-runtime cannot run](how-to/use-nono.md): containers, missing tools.
+- [Switch to another agent or sandbox](how-to/switch-agent-or-sandbox.md): keep the rules, and see what changes.
 - [Import rules you already have](how-to/import-rules.md): from another sandbox's config file.
 
 Set the rules:
 
 - [Give the agent network access](how-to/allow-network-access.md): package installs, extra websites, dev servers.
 - [Control which files the agent can use](how-to/control-file-access.md): share more folders, hide folders, protect files.
-- [Give the agent API keys](how-to/manage-credentials.md): add, replace and mask keys.
+- [Give the agent API keys](how-to/manage-credentials.md): add, replace and mask keys, or let Varlock handle them.
 - [Use your own policy file](how-to/use-a-policy-file.md): keep the rules in a file next to your code.
 
 Work with agents:
@@ -40,7 +41,7 @@ Work with agents:
 - [Start an agent from your terminal](how-to/launch-from-a-terminal.md)
 - [Change the rules during a chat](how-to/change-rules-during-a-chat.md)
 - [Change an agent's own settings](how-to/manage-agent-settings.md): default model, approvals, MCP servers.
-- [Add a sandbox or agent with a plugin](how-to/write-a-plugin.md)
+- [Add a sandbox, agent or credential manager with a plugin](how-to/write-a-plugin.md)
 - [Fix common problems](how-to/troubleshoot.md): "will not start", failed checks, "Run failed".
 
 ## Reference

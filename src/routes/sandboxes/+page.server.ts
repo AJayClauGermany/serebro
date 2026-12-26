@@ -7,7 +7,7 @@ export const load = () =>
 	page(
 		'page.sandboxes',
 		Effect.sync(() => {
-			const { sandboxes, plugins, pluginDir } = systemStatus();
-			return { sandboxes, plugins, pluginDir, catalog: CATALOG };
+			const { sandboxes, credentialManagers, plugins, pluginDir } = systemStatus();
+			return { sandboxes, credentialManagers, plugins, pluginDir, catalog: CATALOG };
 		})
 	);

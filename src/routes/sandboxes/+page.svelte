@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { KIND } from '#lib/client.ts';
-	import { CAPABILITIES, type Support } from '#lib/types.ts';
+	import { CAPABILITIES, TRAITS, type SandboxBackendInfo, type Support, type TraitId } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -11,6 +11,8 @@
 		config: 'Its settings file was checked by the vendor\'s own tool. Not run yet.',
 		docs: 'Written from the vendor\'s documentation. Not run yet.'
 	};
+	const traits = Object.keys(TRAITS) as TraitId[];
+	const says = (b: SandboxBackendInfo, id: TraitId) => (b.traits[id] ? (TRAITS[id].values as Record<string, string>)[b.traits[id]!] : 'not known');
 	const sorted = $derived([...data.sandboxes].sort((a, b) => +b.available - +a.available));
 </script>
 
@@ -46,6 +48,21 @@
 	</div>
 	<p class="small muted legend">✔ yes &nbsp; ~ partly, see below &nbsp; – no</p>
 
+	<div class="section">
+		<h2>What they do by themselves</h2>
+		<p class="muted lead">Where no rule says anything, sandboxes differ. Serebro points these out when you switch an environment.</p>
+	</div>
+	<div class="box wrap">
+		<table class="traits">
+			<thead><tr><th scope="col">Sandbox</th>{#each traits as id (id)}<th scope="col">{TRAITS[id].label}</th>{/each}</tr></thead>
+			<tbody>
+				{#each sorted as b (b.id)}
+					<tr><th scope="row"><a href="#{b.id}">{b.label}</a></th>{#each traits as id (id)}<td class:muted={!b.traits[id]}>{says(b, id)}</td>{/each}</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+
 	<div class="cards">
 		{#each sorted as b (b.id)}
 			<article class="box pad stack" id={b.id}>
@@ -78,11 +95,36 @@
 		{/each}
 	</div>
 
+	<div class="section">
+		<h2>Credential managers</h2>
+		<p class="muted lead">These keep keys away from the agent and work together with a sandbox. The sandbox decides what the agent can touch, the manager decides where a key may go.</p>
+	</div>
+	<div class="cards">
+		{#each data.credentialManagers as m (m.id)}
+			<article class="box pad stack" id={m.id}>
+				<div class="spread"><h2>{m.label}</h2><span class="tag {m.available ? 'ok' : ''}">{m.available ? 'ready' : 'not installed'}</span></div>
+				<p>{m.summary}</p>
+				{#if !m.available}
+					<div class="notice small">{#each m.checks.filter((c) => !c.ok) as c}<div><strong>{c.name}</strong>: {c.detail}.{#if c.fix}{' '}Fix: <code>{c.fix}</code>{/if}</div>{/each}</div>
+				{/if}
+				<ul class="small">
+					<li><strong>Works with:</strong> {data.sandboxes.filter((b) => b.pairs).map((b) => b.label).join(', ')}</li>
+					{#each m.quirks as q}<li>{q}</li>{/each}
+				</ul>
+				<div class="small muted foot">
+					{VERIFIED[m.verified]}
+					{#if m.plugin}{' · '}From plugin <code>{m.plugin}</code>{/if}
+					{#if m.homepage}{' · '}<a href={m.homepage} target="_blank" rel="noreferrer">{m.vendor || 'Website'}</a>{/if}
+				</div>
+			</article>
+		{/each}
+	</div>
+
 	<section class="box pad stack">
 		<h2>Plugins</h2>
-		<p class="small muted">Add a sandbox or a coding agent of your own by putting an <code>.mjs</code> file in <code>{data.pluginDir}</code> and restarting Serebro. A plugin runs with Serebro's full access, so only use ones you trust.</p>
+		<p class="small muted">Add a sandbox, a coding agent or a credential manager of your own by putting an <code>.mjs</code> file in <code>{data.pluginDir}</code> and restarting Serebro. A plugin runs with Serebro's full access, so only use ones you trust.</p>
 		{#each data.plugins as p (p.file)}
-			<div class={p.error ? 'error small' : 'small'}><code>{p.file}</code>: {p.error ? `not loaded. ${p.error}` : `adds ${[...p.sandboxes, ...p.harnesses].join(', ') || 'nothing'}`}</div>
+			<div class={p.error ? 'error small' : 'small'}><code>{p.file}</code>: {p.error ? `not loaded. ${p.error}` : `adds ${[...p.sandboxes, ...p.harnesses, ...(p.credentialManagers ?? [])].join(', ') || 'nothing'}`}</div>
 		{:else}<div class="small">No plugins.</div>{/each}
 	</section>
 
@@ -94,6 +136,7 @@
 </main>
 
 <style>
+	.section { margin-top: 20px; }
 	.lead { max-width: 75ch; margin: 6px 0 0; }
 	.wrap { overflow-x: auto; position: relative; }
 	table { border-collapse: collapse; width: 100%; min-width: 820px; }
@@ -108,6 +151,7 @@
 	td.yes { background: var(--ok-bg); }
 	td.partial { background: var(--warn-bg); }
 	td.no { color: var(--muted); }
+	.traits td { font-weight: 400; font-size: 0.82rem; text-align: left; vertical-align: top; }
 	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.legend { margin: 0; }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 20px; }

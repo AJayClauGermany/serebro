@@ -10,7 +10,7 @@ Most people can leave **Sandbox** on **Automatic** and skip this page. It uses s
 | To chat with the agent in the browser | sandbox-runtime, nono |
 | Only certain websites reachable | sandbox-runtime, nono, microsandbox, brig, OpenShell, Vercel Sandbox |
 | Any website reachable, but little of your machine visible | Docker, Podman |
-| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes |
+| To keep the real key away from the agent | sandbox-runtime, microsandbox, Docker Sandboxes, or nono with [Varlock](manage-credentials.md#let-varlock-handle-the-keys) |
 | To hide or protect single files in the project | sandbox-runtime, Docker, Podman, Apple container |
 | A separate virtual machine | microsandbox, Docker Sandboxes, Apple container, or brig on macOS |
 | Nothing running on your machine | Vercel Sandbox (your project is uploaded) |
@@ -31,6 +31,8 @@ Open **Sandboxes** at the top of the page. The table shows what each one can enf
 4. Select one. Any settings of its own (image, ports, limits) appear below the list.
 5. Read **Good to know about …** if it is shown.
 6. Click **Save changes** or **Add environment**.
+
+When you change the sandbox of an existing environment, a list beside the form shows what will be different. See [Switch to another agent or sandbox](switch-agent-or-sandbox.md).
 
 The tags update as you change the form. If the sandbox you want cannot enforce a rule, either change that rule or pick another sandbox. Serebro will not start the environment while the two disagree.
 

@@ -59,9 +59,10 @@ Paths are absolute or start with `~/`.
 
 | Field | Default | Meaning |
 |---|---|---|
+| **Files you do not list** | Whatever the sandbox does | What happens to every file no rule mentions. **Whatever … does**: readable with sandbox-runtime, hidden with the others. **Hide them**: only system folders and what you list are readable. **Let the agent read them**: only sandbox-runtime can do this, the others hide them anyway and the panel warns. |
 | **Extra writable folders** | empty | Folders the agent can read and write, in addition to the workspace. |
 | **Hidden (cannot read)** | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh` | Paths the agent cannot read. |
-| **Re-allow reading inside a hidden folder** | empty | Paths the agent can read even though a parent is hidden. With every sandbox except sandbox-runtime this field is called **Extra readable folders**, and gives the agent read-only access to a path. |
+| **Extra readable folders** | empty | Paths the agent can read but not change. Also works for a path inside a hidden folder. |
 | **Never writable** | `.env`, `.env.local` (empty when the sandbox cannot protect files) | Paths the agent cannot write, even inside a writable folder. A relative path is inside the workspace. The agent can still read them. |
 
 Always added, and not editable:
@@ -105,15 +106,20 @@ Always added, and not editable:
 
 ## Credentials
 
-Each row is one environment variable given to the agent.
+| Field | Default | Meaning |
+|---|---|---|
+| **Who masks the keys** | The sandbox | **The sandbox** does it itself, where it can. **Varlock** does it in front of sandbox-runtime or nono. See [Let Varlock handle the keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys). |
+| **Your Varlock schema** | empty | Varlock only. A `.env.schema` file, or its folder, in which keys without a value are looked up at every start. Must not be in a folder the agent can write. |
+
+Each row below that is one environment variable given to the agent.
 
 | Field | Meaning |
 |---|---|
 | **Variable name** | Letters, digits and underscores. Cannot start with a digit. |
 | **Value** | Stored on the Serebro server. Never sent back to the browser: afterwards the box shows only the last four characters. Leave it empty when editing to keep the saved value. |
 | **Mode: Direct** (default) | The agent receives the real value. |
-| **Mode: Masked** | The agent receives a placeholder. The sandbox swaps in the real value on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes only. |
-| **Send the real value only to** | Masked mode only. The hosts that receive the real value. With sandbox-runtime, empty means every allowed domain. The others need at least one host. |
+| **Mode: Masked** | The agent receives a placeholder. The real value is swapped in on HTTPS requests to the listed hosts. sandbox-runtime, microsandbox and Docker Sandboxes, or nono with Varlock. |
+| **Send the real value only to** | Masked mode only. The hosts that receive the real value. With sandbox-runtime and with Varlock, empty means every allowed domain. The others need at least one host. |
 
 The agent receives no other environment variables from your machine, apart from a few Serebro sets itself (such as `TMPDIR`).
 
@@ -123,6 +129,7 @@ The agent receives no other environment variables from your machine, apart from 
 |---|---|
 | **Prepare** / **Prepare again** | Writes the sandbox's settings and the [launch script](../how-to/launch-from-a-terminal.md). |
 | **▶ New chat** | Creates a chat in this environment and opens it. Greyed out when the sandbox or agent cannot be used in the browser. |
+| **Switch agent or sandbox** | Shows what would be different with another agent or sandbox, then changes it. See [Switch to another agent or sandbox](../how-to/switch-agent-or-sandbox.md). |
 | **Edit** | Opens this form. |
 | **Delete** | Deletes the environment, its stored keys and its chats, after you confirm. Files in the workspace are not touched. |
 | **Run checks** | Runs the [sandbox checks](access-panel.md#sandbox-checks). |

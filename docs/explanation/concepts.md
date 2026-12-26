@@ -45,7 +45,13 @@ Serebro uses existing sandboxes and does not implement one itself. They come in 
 - **MicroVM.** The agent runs in a small virtual machine with its own kernel. Example: microsandbox.
 - **Cloud.** The agent runs on someone else's machine. Example: Vercel Sandbox.
 
-Every sandbox has its own config format, and they cannot all do the same things. Serebro translates your rules for the one you pick. If it cannot enforce one of them, Serebro says so and does not start. The differences are in [Sandboxes compared](../reference/sandboxes.md).
+Every sandbox has its own config format, and they cannot all do the same things. Serebro translates your rules for the one you pick. If it cannot enforce one of them, Serebro says so and does not start.
+
+They also differ where no rule says anything. Some let the agent read every file you did not hide, others hide every file you did not list. Serebro points this out when you [switch](../how-to/switch-agent-or-sandbox.md), so it is your decision and not a surprise. The differences are in [Sandboxes compared](../reference/sandboxes.md).
+
+## Credential manager
+
+Some sandboxes can keep the real value of a key away from the agent, others cannot. A credential manager such as [Varlock](https://varlock.dev) does only that job, so it can be paired with a sandbox that does not. It is optional. See [Give the agent API keys](../how-to/manage-credentials.md#let-varlock-handle-the-keys).
 
 ## Environment
 

@@ -8,15 +8,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Effect } from 'effect';
-import type { AccessEntry, AccessReport, SandboxBackendId } from '#lib/types.ts';
+import type { AccessEntry, AccessReport, ApprovalMode, SandboxBackendId } from '#lib/types.ts';
 import { DATA_DIR } from './config.ts';
 import { FileSystemError, SandboxBlocked } from './errors.ts';
 import { approvalFor, getHarness, which } from './harnesses.ts';
-import type { SandboxPlan, SandboxSpec } from './plugins/api.ts';
-import { getSandbox, resolveBackend, type ResolvedBackend } from './sandbox-backends.ts';
+import type { CredentialPlan, SandboxPlan, SandboxSpec } from './plugins/api.ts';
+import { findCredentialManager } from './plugins/registry.ts';
+import { getSandbox, resolveBackend, traitsOf, type ResolvedBackend } from './sandbox-backends.ts';
+import { systemFolders } from './sandboxes/needs.ts';
 import { proxyHostPort } from './sandboxes/nono-profile.ts';
 import { asList, entryPath, POLICY_FILE_NOTE } from './sandboxes/srt.ts';
 import type { StoredEnvironment } from './schemas.ts';
+import { shellQuote } from './shell.ts';
 import { Store } from './store.ts';
 import { expandHome, hashText, policyCandidates, resolvePolicyFile, workspacePath } from './policy-file.ts';
 
@@ -63,6 +66,10 @@ export interface CompiledPolicy {
 	secretNames: string[];
 	/** Folders on this machine to create before a run. */
 	createDirs: string[];
+	/** Every reason it cannot start, one by one. Empty when it can. */
+	problems: string[];
+	/** Keys handed to the credential manager in a file, so no variable holds them. Written with the sandbox's files. */
+	secretFiles: Array<{ name: string; content: string }>;
 }
 
 function uniq(entries: AccessEntry[]): AccessEntry[] {
@@ -79,6 +86,9 @@ function uniq(entries: AccessEntry[]): AccessEntry[] {
 export function tmpDirFor(envId: string) {
 	return path.join(os.homedir(), '.cache', 'serebro', 'tmp', envId);
 }
+
+/** Certificates of a credential manager. The agent can read them. */
+export const certDirFor = (envId: string) => path.join(os.homedir(), '.cache', 'serebro', 'certs', envId);
 
 /** The policy files Serebro may read. The agent can never create or change them. */
 function protectedPolicyFiles(env: StoredEnvironment): AccessEntry[] {
@@ -128,6 +138,16 @@ export const sandboxName = (envId: string) => `serebro-${envId.toLowerCase().rep
 export const generatedDir = (envId: string) => path.join(DATA_DIR, 'sandboxes', envId);
 
 export const ENV_FILE = 'env.sh';
+/** Start of the names of files that hold one key each. */
+export const KEY_FILE = 'key-';
+
+const noSuchApproval = (label: string, mode: ApprovalMode) =>
+	`${label} ${NO_SUCH_APPROVAL} From a terminal it will ${{ ask: 'ask before it acts', edits: 'edit freely and ask before running commands', auto: 'never ask' }[mode]}.`;
+export const NO_SUCH_APPROVAL = 'has no such approval setting.';
+
+/** For an environment that lets the agent read everything, on a sandbox that never does. */
+export const showsLess = (label: string) =>
+	`${label} only shows the agent system folders and the paths you list, although this environment lets it read everything. Add what it needs under "Extra readable folders".`;
 
 /**
  * Pure: the same environment and secrets always give the same plan and report.
@@ -143,6 +163,7 @@ export function compilePolicy(
 	const sandbox = getSandbox(backend.id);
 	const warnings: string[] = [];
 	const blocks: string[] = [];
+	const traits = traitsOf(sandbox, platform);
 	const workspace = workspacePath(env);
 	const usesHostHome = sandbox.capabilities.home.support !== 'no';
 	// Only a sandbox around a normal program sees this machine's temp folders.
@@ -187,6 +208,8 @@ export function compilePolicy(
 	// ---- filesystem + network: from the file, or from the form ----
 	let readWrite: AccessEntry[], denyRead: AccessEntry[], allowRead: AccessEntry[], denyWrite: AccessEntry[];
 	let allowed: AccessEntry[], denied: AccessEntry[], localBinding: boolean;
+	const readMode = file ? 'auto' : (env.filesystem.reads ?? 'auto');
+	let listed = readMode === 'listed';
 	if (file) {
 		const fsIn = fileConfig.filesystem ?? {};
 		const netIn = fileConfig.network ?? {};
@@ -195,6 +218,8 @@ export function compilePolicy(
 		denyRead = uniq([...fromList(fsIn.denyRead), ...runtimeDenyRead]);
 		allowRead = uniq(fromList(fsIn.allowRead));
 		denyWrite = uniq([...fromList(fsIn.denyWrite), ...runtimeDenyWrite]);
+		// A file that hides everything means the same. What the agent needs to start is let through, like its other needs.
+		listed = addAgent && denyRead.some((e) => e.value === '/');
 		allowed = uniq([...fromList(netIn.allowedDomains), ...agentDomains]);
 		denied = uniq(fromList(netIn.deniedDomains));
 		localBinding = !!netIn.allowLocalBinding;
@@ -227,10 +252,33 @@ export function compilePolicy(
 	const masked: AccessEntry[] = [];
 	const missing: AccessEntry[] = [];
 	const maskedSpec: SandboxSpec['credentials']['masked'] = [];
+	const managerId = env.credentialManager ?? 'sandbox';
+	const manager = managerId === 'sandbox' ? undefined : findCredentialManager(managerId);
+	if (managerId !== 'sandbox' && !manager)
+		blocks.push(`Serebro does not know a credential manager called "${managerId}". Put back the plugin that adds it, or let the sandbox handle the keys.`);
+	const managerOptions = Object.fromEntries((manager?.options ?? []).map((o) => [o.id, env.credentialManagerOptions?.[o.id] || o.default]));
+	/** Keys the manager takes care of. The sandbox only passes on what it is given for them. */
+	const managed: Array<{ name: string; mode: 'masked' | 'direct'; hosts: string[] }> = [];
+	const secretFiles: CompiledPolicy['secretFiles'] = [];
 	for (const c of env.credentials) {
 		const value = secrets[c.name];
-		if (!value) {
+		const lookUp = !value && !!manager?.fetches?.(managerOptions);
+		if (!value && !lookUp) {
 			missing.push({ value: c.name, source: 'you', note: 'No value saved' });
+			continue;
+		}
+		if (manager && (lookUp || c.mode === 'masked')) {
+			const own = c.injectHosts.filter(Boolean);
+			const hosts = c.mode === 'direct' ? [] : own.length ? own : allowed.map((a) => a.value).filter((h) => h !== '*');
+			if (c.mode === 'masked' && !hosts.length) blocks.push(`${c.name} cannot be masked without hosts: list the hosts its real value may be sent to.`);
+			managed.push({ name: c.name, mode: c.mode, hosts });
+			if (value) secretFiles.push({ name: `${KEY_FILE}${c.name}`, content: value });
+			const from = lookUp ? ` Looked up by ${manager.label} at the start.` : '';
+			if (c.mode === 'direct') direct.push({ value: c.name, source: 'you', note: `Agent can read the real value.${from}` });
+			else {
+				masked.push({ value: c.name, source: 'you', note: `Agent sees a placeholder. Real value sent only to ${own.length ? own.join(', ') : 'allowed domains'}.${from}` });
+				for (const h of own) if (mode === 'limited' && !allowed.some((a) => a.value === h)) warnings.push(`${c.name} is injected for ${h}, but ${h} is not an allowed domain.`);
+			}
 			continue;
 		}
 		childEnv[c.name] = value;
@@ -275,9 +323,48 @@ export function compilePolicy(
 	const model = env.model && env.model !== 'default' ? env.model : undefined;
 	const approval = approvalFor(harness, env.approval ?? 'auto');
 	if (approval !== (env.approval ?? 'auto'))
-		warnings.push(`${harness.label} has no such approval setting. From a terminal it will ${{ ask: 'ask before it acts', edits: 'edit freely and ask before running commands', auto: 'never ask' }[approval]}.`);
+		warnings.push(noSuchApproval(harness.label, approval));
 	Object.assign(plainEnv, harness.launchEnv?.({ model, approval }));
 	const absolute = (p: string) => path.resolve(workspace, expandHome(p));
+	const resolve = (p: string) => canonicalPath(absolute(p));
+	if (listed && sandbox.capabilities.reads.support === 'no')
+		blocks.push(`${sandbox.label} cannot hide the files you did not list. Choose "Whatever ${sandbox.label} does" under Files, or pick another sandbox.`);
+	if (readMode === 'open' && traits.reads === 'listed')
+		warnings.push(showsLess(sandbox.label));
+
+	const certDir = certDirFor(env.id);
+	let keys: CredentialPlan | null = null;
+	if (manager && managed.length) {
+		if (!sandbox.keyProxy)
+			blocks.push(
+				sandbox.capabilities.masking.support !== 'no'
+					? `${sandbox.label} cannot be paired with ${manager.label}. It can mask keys itself: choose "The sandbox" under Credentials.`
+					: `${sandbox.label} cannot be paired with ${manager.label}: the agent would talk to ${manager.label} directly, and through it reach services on this machine. Pick a sandbox with a filtering proxy of its own, or make the keys Direct and choose "The sandbox" under Credentials.`
+			);
+		else {
+			const failed = manager.checks(platform).filter((c) => !c.ok);
+			if (failed.length)
+				blocks.push(`${manager.label} cannot run on this machine:\n${failed.map((c) => `${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ''}`).join('\n')}`);
+			try {
+				keys = manager.compile({
+					dir: generatedDir(env.id),
+					certDir,
+					keys: managed.map((k) => ({ ...k, ...(secretFiles.some((f) => f.name === KEY_FILE + k.name) ? { file: path.join(generatedDir(env.id), KEY_FILE + k.name) } : {}) })),
+					options: managerOptions,
+					writable: readWrite.map((e) => resolve(e.value)),
+					resolve,
+					stat: statKind,
+					which
+				});
+				blocks.push(...(keys.blocks ?? []));
+				warnings.push(...(keys.warnings ?? []));
+				denyRead = uniq([...denyRead, ...(keys.denyRead ?? [])]);
+			} catch (e) {
+				blocks.push(`The ${manager.label} adapter failed: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
+	}
+
 	const spec: SandboxSpec = {
 		name: sandboxName(env.id),
 		platform,
@@ -286,7 +373,7 @@ export function compilePolicy(
 		tmpDir: tmpDir ?? os.tmpdir(),
 		dir: generatedDir(env.id),
 		envFile: path.join(generatedDir(env.id), ENV_FILE),
-		files: { readWrite, denyRead, allowRead, denyWrite },
+		files: { reads: listed ? 'listed' : 'default', readWrite, denyRead, allowRead, denyWrite },
 		network: { mode, allowed: allowed.map((e) => e.value), denied: denied.map((e) => e.value), localPorts: localBinding },
 		credentials: { direct: direct.map((e) => e.value), masked: maskedSpec },
 		env: plainEnv,
@@ -294,8 +381,9 @@ export function compilePolicy(
 		argv: [harness.binary, ...harness.args({ model, approval })],
 		options: Object.fromEntries((sandbox.options ?? []).map((o) => [o.id, env.sandboxOptions?.[o.id] || o.default])),
 		...(file ? { policyFile: fileConfig } : {}),
+		...(keys ? { keyProxy: { certDir } } : {}),
 		upstreamProxy: proxyHostPort(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
-		resolve: (p) => canonicalPath(absolute(p)),
+		resolve,
 		locate: (p) => path.join(canonicalPath(path.dirname(absolute(p))), path.basename(absolute(p))),
 		stat: statKind,
 		which
@@ -307,7 +395,20 @@ export function compilePolicy(
 		// A plugin's mistake must not take a page down, and must never let the environment start.
 		plan = { settings: null, files: [], unenforceable: [], blocks: [`The ${sandbox.label} adapter failed: ${e instanceof Error ? e.message : String(e)}`], filesNote: '', launch: { run: 'false' } };
 	}
+	if (keys) {
+		// The manager starts the sandbox. The inner shell is there because the sandbox's command may use variables the manager sets.
+		const { wrap } = keys;
+		const behind = (command: string) => `${wrap} /bin/sh -c ${shellQuote(`${command} "$@"`)} sh`;
+		plan = {
+			...plan,
+			files: [...plan.files, ...keys.files],
+			...(plan.exec ? { exec: behind(plan.exec) } : {}),
+			launch: { ...plan.launch, run: behind(plan.launch.run) },
+			createDirs: [...(plan.createDirs ?? []), certDir]
+		};
+	}
 	if (plan.blocks) blocks.push(...plan.blocks);
+	const problems = [...blocks, ...plan.unenforceable];
 	if (plan.warnings) warnings.push(...plan.warnings);
 	if (plan.unenforceable.length) {
 		const one = plan.unenforceable.length === 1;
@@ -332,6 +433,7 @@ export function compilePolicy(
 			canProbe: !!plan.exec
 		},
 		filesystem: {
+			reads: listed ? 'listed' : (traits.reads ?? 'unknown'),
 			readWrite: uniq([...kept(readWrite), ...(plan.readWrite ?? [])]),
 			readOnly: uniq(plan.readOnly ?? []),
 			readOnlyNote: plan.filesNote,
@@ -346,9 +448,9 @@ export function compilePolicy(
 			localBinding,
 			note: plan.networkNote ?? (mode === 'limited' ? 'All other network destinations are blocked.' : '')
 		},
-		credentials: { direct, masked, missing },
+		credentials: { direct, masked, missing, ...(manager && keys ? { manager: { id: manager.id, label: manager.label, note: keys.note } } : {}) },
 		policy: file ? { source: file.source, path: file.path, otherKeys: Object.keys(otherFileKeys) } : { source: 'form', otherKeys: [] },
-		hash: hashText(backend.id + JSON.stringify([plan.settings, plan.exec, plan.launch]) + (blocked ?? '')),
+		hash: hashText(backend.id + JSON.stringify([plan.settings, plan.exec, plan.launch, ...(keys ? [keys.files] : [])]) + (blocked ?? '')),
 		blocked,
 		rawSettings: plan.settings,
 		warnings
@@ -359,8 +461,16 @@ export function compilePolicy(
 		report,
 		env: { ...plainEnv, ...childEnv },
 		secretNames: [...direct, ...masked.filter((m) => m.source !== 'file')].map((e) => e.value),
+		problems,
+		secretFiles,
 		createDirs: [...(tmpDir ? [tmpDir] : []), ...(plan.createDirs ?? [])]
 	};
+}
+
+/** Delete the files that hold a key, except those named in `keep`. */
+export async function removeKeyFiles(dir: string, keep: string[] = []) {
+	const names = await fs.promises.readdir(dir).catch(() => [] as string[]);
+	for (const n of names) if (n.startsWith(KEY_FILE) && !keep.includes(n)) await fs.promises.rm(path.join(dir, n), { force: true });
 }
 
 /** Policy files are sandbox-runtime files, so a starter is always written in srt's terms. */
@@ -373,13 +483,14 @@ const SRT_FOR_STARTER: ResolvedBackend = { id: 'srt', label: 'sandbox-runtime (s
 export function starterPolicy(env: StoredEnvironment): string {
 	const formEnv: StoredEnvironment = { ...env, policyFile: { ...env.policyFile, mode: 'off' } };
 	const { report } = compilePolicy(formEnv, {}, SRT_FOR_STARTER);
+	const listed = report.filesystem.reads === 'listed';
 	const pick = (list: AccessEntry[], drop: AccessEntry['source'][] = ['runtime']) =>
 		list.filter((e) => !drop.includes(e.source)).map((e) => (e.source === 'workspace' ? '.' : e.value));
 	const config = {
 		filesystem: {
 			allowWrite: pick(report.filesystem.readWrite),
-			denyRead: pick(report.filesystem.denyRead),
-			allowRead: pick(report.filesystem.allowRead),
+			denyRead: [...(listed ? ['/'] : []), ...pick(report.filesystem.denyRead)],
+			allowRead: [...pick(report.filesystem.allowRead), ...(listed ? systemFolders(os.platform()).filter((p) => fs.existsSync(p)) : [])],
 			denyWrite: pick(report.filesystem.denyWrite)
 		},
 		network: {
@@ -406,7 +517,7 @@ export const checkWithSandbox = Effect.fn('checkWithSandbox')(function* (compile
 /** Pure: the compiled policy, blocked with the sandbox's own reason. */
 export function withRefusal(compiled: CompiledPolicy, refused: string): CompiledPolicy {
 	const blocked = `${compiled.report.sandbox.label} refuses this environment, so the sandbox will not start:\n${refused}`;
-	return { ...compiled, report: { ...compiled.report, blocked, hash: hashText(compiled.report.hash + blocked) } };
+	return { ...compiled, problems: [...compiled.problems, blocked], report: { ...compiled.report, blocked, hash: hashText(compiled.report.hash + blocked) } };
 }
 
 /** Compile an environment's policy, including the sandbox's own check. */
@@ -428,9 +539,11 @@ export const prepareSandbox = Effect.fn('prepareSandbox')(function* (env: Stored
 	const compiled = yield* compileFor(env);
 	if (compiled.report.blocked) return yield* new SandboxBlocked({ message: compiled.report.blocked });
 	const dir = yield* store.sandboxDir(env.id);
-	const step = <A>(op: 'write' | 'mkdir', at: string, run: () => Promise<A>) =>
+	const step = <A>(op: 'write' | 'mkdir' | 'remove', at: string, run: () => Promise<A>) =>
 		Effect.tryPromise({ try: run, catch: (cause) => new FileSystemError({ op, path: at, cause }) });
-	for (const f of compiled.plan.files) {
+	// Keys that are no longer used must not stay behind.
+	yield* step('remove', dir, () => removeKeyFiles(dir, compiled.secretFiles.map((f) => f.name)));
+	for (const f of [...compiled.plan.files, ...compiled.secretFiles]) {
 		const at = path.join(dir, path.basename(f.name));
 		yield* step('write', at, () => fs.promises.writeFile(at, f.content, { mode: 0o600 }));
 	}

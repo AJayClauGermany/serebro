@@ -213,4 +213,4 @@ export function denialsThatMatter(network: SandboxSpec['network']): string[] {
 
 /** Messages for keys that must be masked, for a sandbox that cannot do it. */
 export const cannotMask = (spec: SandboxSpec, label: string) =>
-	spec.credentials.masked.map((m) => `${m.name} cannot be masked: ${label} has no way to do that. Switch it to Direct, or pick a sandbox that can mask keys.`);
+	spec.credentials.masked.map((m) => `${m.name} cannot be masked: ${label} has no way to do that. Pick a credential manager or a sandbox that can, or switch the key to Direct.`);

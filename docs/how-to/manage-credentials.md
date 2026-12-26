@@ -37,7 +37,7 @@ Leaving the box empty keeps the saved value. Serebro never shows a saved value a
 
 ## Keep a key out of the agent's sight (masked)
 
-A **direct** key can be read by the agent, which means it can end up in the chat or in a file the agent writes. A **masked** key cannot: the agent sees a placeholder, and the sandbox swaps in the real value only when a request goes to a host you name.
+A **direct** key can be read by the agent, which means it can end up in the chat or in a file the agent writes. A **masked** key cannot: the agent sees a placeholder, and the sandbox, or a credential manager in front of it, swaps in the real value only when a request goes to a host you name.
 
 1. Open **Credentials**.
 2. On the key's row, change **Direct** to **Masked**.
@@ -49,12 +49,36 @@ The key moves to **Masked (placeholder only)** in the panel.
 
 Before relying on masking, know its limits:
 
-- It works with sandbox-runtime, microsandbox and Docker Sandboxes. With any other sandbox the environment will not start.
+- The sandbox can do it itself with sandbox-runtime, microsandbox and Docker Sandboxes. nono needs [Varlock](#let-varlock-handle-the-keys). With any other sandbox the environment will not start.
 - It is experimental in sandbox-runtime and Docker Sandboxes.
 - It works by having the sandbox read the agent's HTTPS traffic. Tools that insist on a specific certificate will refuse to connect.
 - With sandbox-runtime, if you leave the host list empty, the real value is sent to every allowed domain. The other two need at least one host.
 
 If a tool stops working after you mask its key, switch the key back to **Direct**.
+
+## Let Varlock handle the keys
+
+[Varlock](https://varlock.dev/sandboxes/overview/) is a credential manager. It keeps keys away from the agent and leaves files and websites to the sandbox. Use it to:
+
+- mask keys with nono, which cannot do that itself
+- fetch keys from 1Password, AWS, Google Cloud, Azure or another vault at every start, so Serebro does not store them
+
+It works with **sandbox-runtime** and **nono**. See [why not with containers](../explanation/safety-model.md#who-handles-the-keys).
+
+1. Install it with `npm install -g varlock`, or as its website says. If it is not on your `PATH`, set [`SEREBRO_VARLOCK_BIN`](../reference/server-settings.md#environment-variables).
+2. Open **Credentials** and, under **Who masks the keys**, choose **Varlock**.
+3. Set the key to **Masked** and name its hosts, as above.
+4. Save, then click **Run checks**.
+
+To fetch a key from your own Varlock setup:
+
+1. Put your `.env.schema` in a folder the agent cannot write, for example `~/keys`. Serebro refuses one inside the workspace: Varlock runs the commands in that file outside the sandbox, so an agent that could edit it could get out.
+2. Enter its path under **Your Varlock schema**.
+3. Add a credential with the same name as in the schema, and leave its value empty.
+
+Only the value comes from your schema. The hosts that get a key are the ones on this form, not the `@proxy` rules in the file.
+
+Varlock's credential proxy is new. Varlock also sends anonymous usage data, which `varlock telemetry disable` turns off.
 
 ## Check your work
 

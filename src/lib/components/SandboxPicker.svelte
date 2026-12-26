@@ -2,6 +2,7 @@
 	// Pick a sandbox, seeing at once which ones can enforce the rules in the form.
 	import { KIND } from '#lib/client.ts';
 	import type { SandboxBackendInfo, SandboxFit } from '#lib/types.ts';
+	import OptionFields from './OptionFields.svelte';
 
 	let {
 		value = $bindable(),
@@ -58,26 +59,7 @@
 		<ul>{#each picked.quirks as q}<li>{q}</li>{/each}</ul>
 	</div>
 {/if}
-{#each picked.options as o (o.id)}
-	{#if o.type === 'boolean'}
-		<label class="check">
-			<input type="checkbox" checked={(options[o.id] ?? o.default) === 'true'} onchange={(e) => (options[o.id] = e.currentTarget.checked ? 'true' : '')} />
-			<span><strong>{o.label}</strong>{#if o.help}<br /><span class="small muted">{o.help}</span>{/if}</span>
-		</label>
-	{:else}
-		<label class="field">
-			{o.label}
-			{#if o.help}<span class="hint">{o.help}</span>{/if}
-			{#if o.type === 'select'}
-				<select value={options[o.id] ?? o.default} onchange={(e) => (options[o.id] = e.currentTarget.value)}>
-					{#each o.choices ?? [] as c}<option value={c.value}>{c.label}</option>{/each}
-				</select>
-			{:else}
-				<input value={options[o.id] ?? o.default} placeholder={o.placeholder ?? ''} oninput={(e) => (options[o.id] = e.currentTarget.value)} />
-			{/if}
-		</label>
-	{/if}
-{/each}
+<OptionFields fields={picked.options} bind:values={options} />
 
 <style>
 	.list { display: flex; flex-direction: column; border: 2px solid var(--line); }
@@ -89,6 +71,4 @@
 	.what { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 	summary { cursor: pointer; font-weight: 700; }
 	ul { margin: 4px 0 0; padding-left: 18px; }
-	.check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.92rem; }
-	.check input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: #111; }
 </style>

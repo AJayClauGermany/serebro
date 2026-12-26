@@ -24,7 +24,9 @@ With sandbox-runtime, the default, reading works the other way round, as a **den
 
 The cost is that a secret Serebro does not know about is readable. Serebro pre-fills the hidden list with the usual places logins are kept (`~/.ssh`, `~/.aws` and others), but it cannot know about the folder where you keep client contracts. Adding such places to **Hidden** is your job.
 
-Every other sandbox uses an allow-list for reading as well. With nono the agent sees system folders and what you grant. In a container or virtual machine it sees only the folders you share, plus what comes with the image. The agent sees less of your machine, and more tools need paths granted before they work.
+If you would rather not rely on that, set **Files you do not list** to **Hide them**. sandbox-runtime then uses an allow-list for reading too.
+
+Every other sandbox always does. With nono the agent sees system folders and what you grant. In a container or virtual machine it sees only the folders you share, plus what comes with the image. The agent sees less of your machine, and more tools need paths granted before they work.
 
 ### 3. Sending data out
 
@@ -42,7 +44,17 @@ The agent starts with none of your environment variables. A typical terminal has
 
 A key you list in **direct** mode is fully visible to the agent. Treat it as shared with the agent: prefer a key with limited permissions and a spending cap, and one you can revoke.
 
-**Masked** mode goes further. The agent only ever sees a placeholder, and the sandbox inserts the real key into requests to the hosts you name. A misled agent cannot print or upload a key it never had. Masking does not work with every sandbox or every tool, which is why it is not the default.
+**Masked** mode goes further. The agent only ever sees a placeholder, and the real key is put into requests to the hosts you name, outside the agent's reach. A misled agent cannot print or upload a key it never had. Masking does not work with every sandbox or every tool, which is why it is not the default.
+
+### Who handles the keys
+
+Keeping an agent in and keeping keys away from it are two jobs. Some sandboxes do both. For those that do not, Serebro can put a credential manager such as [Varlock](https://varlock.dev/sandboxes/overview/) in front:
+
+```
+agent (placeholder) ──► sandbox's filter: may it go there? ──► Varlock: fills in the key ──► website
+```
+
+The order matters. Varlock runs on your machine and passes on requests to any address, including services on your own `localhost`, such as Serebro. The sandbox's filter has to see every request first. sandbox-runtime and nono have such a filter. Docker, Podman and Apple container do not, so Serebro refuses to pair them with Varlock instead of opening your machine to the agent.
 
 ## The agent cannot change its own rules
 
@@ -74,7 +86,7 @@ Whatever you use, click **Run checks** where it is offered. It tries the rules f
 
 **What you allow.** If you allow a domain, the agent can send data to it. If you add a writable folder, the agent can change everything in it. If your workspace is your whole home folder, the write wall protects very little. Serebro warns about that last case.
 
-**Readable files you did not hide.** With sandbox-runtime, most of your machine is readable.
+**Readable files you did not hide.** With sandbox-runtime, most of your machine is readable, unless **Files you do not list** is set to **Hide them**.
 
 **Protected is not hidden.** A file under **Never writable** can still be read. The default protects `.env` from being changed, not from being read.
 

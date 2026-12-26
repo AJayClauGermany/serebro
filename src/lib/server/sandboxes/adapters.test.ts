@@ -35,11 +35,13 @@ const env = (over: Over = {}): StoredEnvironment => ({
 	sandboxOptions: {},
 	approval: 'auto',
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
+	credentialManager: 'sandbox',
+	credentialManagerOptions: {},
 	credentials: [],
 	createdAt: '',
 	updatedAt: '',
 	...over,
-	filesystem: { readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
+	filesystem: { reads: 'auto', readWrite: [], denyRead: [], allowRead: [], denyWrite: [], ...over.filesystem },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false, ...over.network }
 });
 const on = (id: string): ResolvedBackend => ({ id, label: getSandbox(id).label, reason: 'test', unavailable: null });
@@ -233,6 +235,28 @@ describe('asb', () => {
 	});
 });
 
+describe('files that are not listed', () => {
+	const fsOf = (over?: Over) => (compile('srt', over).plan.settings as { filesystem: Record<string, string[]> }).filesystem;
+
+	it('srt: readable unless you ask for the opposite', () => {
+		expect(fsOf().denyRead).not.toContain('/');
+		expect(compile('srt').report.filesystem.reads).toBe('open');
+		const listed = fsOf({ filesystem: { reads: 'listed', allowRead: ['~/notes'] } });
+		expect(listed.denyRead).toContain('/');
+		expect(listed.allowRead).toEqual(expect.arrayContaining(['/usr', '~/notes']));
+		expect(listed.allowRead).not.toContain(os.homedir());
+	});
+
+	it('the others hide them anyway, and say so when you wanted them readable', () => {
+		for (const id of ['nono', 'docker']) {
+			const c = compile(id, { ...(id === 'docker' ? open : {}), filesystem: { reads: 'open' } });
+			expect(c.report.blocked, id).toBeNull();
+			expect(c.report.filesystem.reads, id).toBe('listed');
+			expect(c.report.warnings.join(), id).toMatch(/only shows the agent system folders/);
+		}
+	});
+});
+
 describe('importing', () => {
 	const read = (id: string, text: string) => getSandbox(id).import!.parse(text);
 
@@ -258,6 +282,31 @@ describe('importing', () => {
 		});
 		expect(read('vercel', '{"allow":{"a.com":[],"b.com":[{"transform":[]}]}}')).toMatchObject({ network: { mode: 'limited', allowedDomains: ['a.com', 'b.com'] }, ignored: ['rules for b.com'] });
 		expect(read('vercel', '"allow-all"').network.mode).toBe('open');
+	});
+
+	it('takes over whether unlisted files are readable, which sandboxes do not agree on', () => {
+		const reads = (id: string, text: string) => read(id, text).filesystem.reads;
+		const srt = (denyRead: string[], allowRead: string[] = []) => JSON.stringify({ network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead, allowRead, allowWrite: ['.'], denyWrite: [] } });
+		expect(reads('srt', srt(['~/.ssh']))).toBe('open');
+		expect(reads('srt', srt(['/'], ['/usr', '~/notes']))).toBe('listed');
+		expect(read('srt', srt(['/', '~/.ssh'], ['/usr', '~/notes'])).filesystem).toMatchObject({ denyRead: ['~/.ssh'], allowRead: ['~/notes'] });
+		expect(reads('nono', '{"filesystem":{"allow":["~/p"]}}')).toBe('listed');
+		expect(reads('openshell', 'version: 1\nfilesystem_policy: {read_write: [/tmp]}\n')).toBe('listed');
+		// These files say nothing about reading, so the answer is up to the sandbox.
+		expect(reads('vercel', '"allow-all"')).toBe('auto');
+		expect(reads('brig', 'kind: Policy\nspec:\n  egress:\n    default: deny\n')).toBe('auto');
+	});
+
+	it('moves rules from one sandbox to another through its own format', () => {
+		const there = compile('nono', { filesystem: { readWrite: [path.join(root, 'lib')] }, network: { allowedDomains: ['docs.example.com'] } });
+		const rules = read('nono', there.plan.files[0].content);
+		const back = compile('srt', { filesystem: rules.filesystem, network: { ...rules.network, harnessDefaults: false } });
+		expect(back.report.blocked).toBeNull();
+		expect(back.report.filesystem.reads).toBe('listed');
+		const settings = back.plan.settings as { filesystem: Record<string, string[]>; network: Record<string, string[]> };
+		expect(settings.filesystem.denyRead).toContain('/');
+		expect(settings.filesystem.allowWrite).toContain(path.join(root, 'lib'));
+		expect(settings.network.allowedDomains).toEqual(expect.arrayContaining(['docs.example.com', 'api.anthropic.com']));
 	});
 
 	it('round-trips every sandbox that can both write and read its settings', () => {

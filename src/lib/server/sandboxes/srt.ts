@@ -9,15 +9,35 @@ import { serverConfig } from '../config.ts';
 import { validatePolicy } from '../policy-file.ts';
 import type { SandboxPlan, SandboxPlugin, SandboxSpec } from '../plugins/api.ts';
 import { line, q } from '../shell.ts';
+import { isInside } from './mounts.ts';
 import { bwrapRefusal } from './bwrap.ts';
 import { tool, unsupported } from './checks.ts';
+import { readNeeds, systemFolders } from './needs.ts';
 
 const require = createRequire(import.meta.url);
 
+const srtFolder = () => path.dirname(require.resolve('@anthropic-ai/sandbox-runtime/package.json'));
+
 function srtBinary(): string {
 	if (Option.isSome(serverConfig.srtBin)) return serverConfig.srtBin.value;
-	const pkg = require.resolve('@anthropic-ai/sandbox-runtime/package.json');
-	return path.join(path.dirname(pkg), 'dist', 'cli.js');
+	return path.join(srtFolder(), 'dist', 'cli.js');
+}
+
+/**
+ * sandbox-runtime lets the agent read everything except a deny-list. To hide what is not
+ * listed, everything is denied ("/") and these paths are let through again.
+ */
+function listedReads(spec: SandboxSpec): AccessEntry[] {
+	const system = systemFolders(spec.platform)
+		.filter((p) => spec.stat(p) !== null)
+		.map((value): AccessEntry => ({ value, source: 'runtime', note: 'System folder' }));
+	// The small program srt starts the command with. srt always takes it from its own package.
+	const own = Option.isSome(serverConfig.srtBin) ? path.dirname(path.dirname(spec.resolve(serverConfig.srtBin.value))) : spec.resolve(srtFolder());
+	const vendor = path.join(own, 'vendor');
+	// nono has a group for these.
+	const git = ['~/.gitconfig', '~/.config/git'].filter((p) => spec.stat(spec.resolve(p)) !== null).map((value): AccessEntry => ({ value, source: 'runtime', note: 'Your git settings (for the name on commits)' }));
+	const needs = [...git, ...readNeeds(spec)].filter((n) => !system.some((s) => isInside(spec.resolve(n.value), s.value)));
+	return [...system, ...needs, ...(spec.stat(vendor) === null ? [] : [{ value: vendor, source: 'runtime' as const, note: 'sandbox-runtime program files' }])];
 }
 
 const SETTINGS_FILE = 'srt-settings.json';
@@ -50,6 +70,18 @@ function compile(spec: SandboxSpec): SandboxPlan {
 	const masked = spec.credentials.masked.map(({ name, hosts }) => ({ name, mode: 'mask', ...(hosts.length ? { injectHosts: hosts } : {}) }));
 	const fileMasked = asList(fileCreds.envVars) as unknown[];
 
+	const listed = spec.files.reads === 'listed';
+	const readOnly = listed ? listedReads(spec) : [];
+	const allowRead = [
+		...paths(spec.files.allowRead),
+		...paths(readOnly),
+		// Seatbelt does not let a writable path be read when a folder around it is hidden. bubblewrap does.
+		...(listed && spec.platform === 'darwin' ? paths(spec.files.readWrite) : []),
+		...(spec.keyProxy && !listed ? [spec.keyProxy.certDir] : [])
+	];
+	if (spec.keyProxy && netIn.parentProxy)
+		blocks.push('The policy file sends traffic to a proxy of its own (network.parentProxy), so requests would miss the credential manager. Remove that setting, or let the sandbox handle the keys.');
+
 	const settings = {
 		...otherKeys,
 		network: {
@@ -61,8 +93,8 @@ function compile(spec: SandboxSpec): SandboxPlan {
 		},
 		filesystem: {
 			...fsIn,
-			denyRead: keepOrAdd(fsIn.denyRead, paths(spec.files.denyRead)),
-			allowRead: keepOrAdd(fsIn.allowRead, paths(spec.files.allowRead)),
+			denyRead: keepOrAdd(fsIn.denyRead, [...(listed ? ['/'] : []), ...paths(spec.files.denyRead)]),
+			allowRead: keepOrAdd(fsIn.allowRead, allowRead),
 			allowWrite: keepOrAdd(fsIn.allowWrite, paths(spec.files.readWrite)),
 			denyWrite: keepOrAdd(fsIn.denyWrite, paths(spec.files.denyWrite)).map((e) =>
 				typeof e === 'string' && policyFiles.has(e) ? { path: e, literal: true as const } : e
@@ -81,8 +113,10 @@ function compile(spec: SandboxSpec): SandboxPlan {
 			spec.harness.id === 'opencode' && spec.platform === 'linux'
 				? ['Chatting with OpenCode in the browser needs host-to-sandbox networking, which the Linux sandbox does not provide yet. Starting it from a terminal works.']
 				: [],
-		filesNote:
-			'Everything else on this machine is read-only, except the paths listed under "Cannot read". Writes anywhere else are blocked. Shell startup files and .git/hooks are always protected.',
+		readOnly,
+		filesNote: `${
+			listed ? 'Everything else on this machine is hidden.' : 'Everything else on this machine is read-only, except the paths listed under "Cannot read".'
+		} Writes anywhere else are blocked. Shell startup files and .git/hooks are always protected.`,
 		networkNote: 'All other network destinations are blocked. Traffic goes through a filtering proxy.',
 		// sandbox-runtime always allows writes to /tmp/claude but only binds it if it exists.
 		createDirs: ['/tmp/claude'],
@@ -122,11 +156,15 @@ export function importSrt(text: string): ImportedRules {
 	const { filesystem: f = {}, network: n = {}, credentials: c = {}, ...rest } = v.config as Record<string, any>;
 	const list = (x: unknown) => asList(x).map(entryPath).filter(Boolean);
 	const known = { f: ['denyRead', 'allowRead', 'allowWrite', 'denyWrite'], n: ['allowedDomains', 'deniedDomains', 'allowLocalBinding'] };
+	const hidesAll = list(f.denyRead).includes('/');
+	const system = new Set([...systemFolders('linux'), ...systemFolders('darwin')]);
 	return {
 		filesystem: {
+			reads: hidesAll ? 'listed' : 'open',
 			readWrite: list(f.allowWrite).filter((p) => p !== '.'),
-			denyRead: list(f.denyRead),
-			allowRead: list(f.allowRead),
+			denyRead: list(f.denyRead).filter((p) => p !== '/'),
+			// With everything hidden, system folders are let through again. "listed" already means that.
+			allowRead: list(f.allowRead).filter((p) => p !== '.' && !(hidesAll && system.has(p))),
 			denyWrite: list(f.denyWrite)
 		},
 		network: { mode: 'limited', allowedDomains: list(n.allowedDomains), deniedDomains: list(n.deniedDomains), allowLocalBinding: !!n.allowLocalBinding },
@@ -154,6 +192,7 @@ export const srt: SandboxPlugin = {
 	summary: 'Wraps the agent on this machine, with rules for files and websites. Nothing to download, and your own tools keep working.',
 	capabilities: {
 		write: { support: 'yes' },
+		reads: { support: 'yes', note: 'Off unless you ask for it' },
 		hide: { support: 'yes' },
 		protect: { support: 'yes' },
 		offline: { support: 'yes' },
@@ -162,8 +201,11 @@ export const srt: SandboxPlugin = {
 		ports: { support: 'yes' },
 		home: { support: 'yes' }
 	},
+	traits: (platform) => ({ reads: 'open', home: 'host', lan: 'blocked', project: 'live', tools: 'host', ...(platform === 'linux' ? { processes: 'hidden' as const } : {}) }),
+	// It sends what it lets through on to HTTPS_PROXY by itself.
+	keyProxy: true,
 	quirks: [
-		'The agent can read your whole machine except the paths you hide.',
+		'The agent can read your whole machine except the paths you hide, unless you choose "Hide them" under Files.',
 		'The network always needs a list of domains. It cannot be opened completely.',
 		'Already have a .srt-settings.json? Serebro can use it as it is (see "Policy file").'
 	],

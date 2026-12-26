@@ -15,9 +15,11 @@ const env = (over: Partial<StoredEnvironment> = {}): StoredEnvironment => ({
 	sandbox: 'auto',
 	sandboxOptions: {},
 	approval: 'auto',
-	filesystem: { readWrite: [], denyRead: ['~/.ssh'], allowRead: [], denyWrite: [] },
+	filesystem: { reads: 'auto', readWrite: [], denyRead: ['~/.ssh'], allowRead: [], denyWrite: [] },
 	network: { mode: 'limited', allowedDomains: [], deniedDomains: [], packageManagers: false, harnessDefaults: true, allowLocalBinding: false },
 	policyFile: { mode: 'off', path: '', addAgentNeeds: true },
+	credentialManager: 'sandbox',
+	credentialManagerOptions: {},
 	credentials: [],
 	createdAt: '',
 	updatedAt: '',
@@ -52,7 +54,7 @@ describe('compilePolicy', () => {
 
 	it('blocks nono on a rule it cannot enforce instead of dropping it', () => {
 		const c = compilePolicy(
-			env({ filesystem: { readWrite: [], denyRead: ['.env'], allowRead: [], denyWrite: ['.env.local'] } }),
+			env({ filesystem: { reads: 'auto', readWrite: [], denyRead: ['.env'], allowRead: [], denyWrite: ['.env.local'] } }),
 			{},
 			NONO,
 			'linux'
